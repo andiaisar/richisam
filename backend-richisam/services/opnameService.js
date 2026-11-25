@@ -1,15 +1,20 @@
 const pool = require('../config/db');
 
 class OpnameService {
+  // Hanya dokumen DRAFT yang disinkronkan. Dokumen FINAL adalah arsip: harga_snapshot dan
+  // jumlahnya dibekukan saat finalisasi sehingga nilai kerugian historis tidak berubah
+  // ketika harga master atau stok berubah di kemudian hari.
   static async syncOpnameSnapshots(opname_id = null) {
     try {
-      // 1. Sinkronkan harga_snapshot di stock_opname_items dengan harga master terbaru di products
+      // 1. Selama masih DRAFT, harga_snapshot mengikuti harga master terbaru di products
       if (opname_id) {
         await pool.query(
           `UPDATE stock_opname_items i
            SET harga_snapshot = p.harga
-           FROM products p
+           FROM products p, stock_opnames o
            WHERE i.product_id = p.id
+             AND o.id = i.opname_id
+             AND o.status = 'DRAFT'
              AND i.opname_id = $1
              AND i.harga_snapshot IS DISTINCT FROM p.harga`,
           [opname_id]
@@ -18,13 +23,15 @@ class OpnameService {
         await pool.query(
           `UPDATE stock_opname_items i
            SET harga_snapshot = p.harga
-           FROM products p
+           FROM products p, stock_opnames o
            WHERE i.product_id = p.id
+             AND o.id = i.opname_id
+             AND o.status = 'DRAFT'
              AND i.harga_snapshot IS DISTINCT FROM p.harga`
         );
       }
 
-      // 2. Sinkronkan qty_sistem dan qty_fisik untuk item yang belum diedit / opname DRAFT
+      // 2. Sinkronkan qty_sistem dan qty_fisik untuk item opname DRAFT
       const syncQuery = `
         UPDATE stock_opname_items i
         SET 
@@ -34,20 +41,16 @@ class OpnameService {
         FROM (
           SELECT 
             i2.id,
-            CASE 
-              WHEN o.status = 'DRAFT' THEN COALESCE(s.qty_current, i2.qty_sistem)
-              WHEN i2.selisih = 0 AND (i2.alasan IS NULL OR i2.alasan = '') AND s.qty_current IS NOT NULL THEN s.qty_current
-              ELSE i2.qty_sistem
-            END AS new_sistem,
-            CASE 
-              WHEN o.status = 'DRAFT' AND i2.selisih = 0 AND (i2.alasan IS NULL OR i2.alasan = '') THEN COALESCE(s.qty_current, i2.qty_fisik)
-              WHEN i2.selisih = 0 AND (i2.alasan IS NULL OR i2.alasan = '') AND s.qty_current IS NOT NULL THEN s.qty_current
+            COALESCE(s.qty_current, i2.qty_sistem) AS new_sistem,
+            CASE
+              WHEN i2.selisih = 0 AND (i2.alasan IS NULL OR i2.alasan = '') THEN COALESCE(s.qty_current, i2.qty_fisik)
               ELSE COALESCE(i2.qty_fisik, i2.qty_sistem)
             END AS new_fisik
           FROM stock_opname_items i2
           JOIN stock_opnames o ON o.id = i2.opname_id
           LEFT JOIN stocks s ON s.outlet_id = o.outlet_id AND s.product_id = i2.product_id
-          ${opname_id ? 'WHERE i2.opname_id = $1' : ''}
+          WHERE o.status = 'DRAFT'
+          ${opname_id ? 'AND i2.opname_id = $1' : ''}
         ) sub
         WHERE i.id = sub.id
           AND (
@@ -240,7 +243,17 @@ class OpnameService {
           }
         }
       }
-      
+
+      // Kunci harga_snapshot pada harga master saat finalisasi. Setelah FINAL, harga ini tidak
+      // disinkronkan lagi sehingga nilai kerugian opname tetap sesuai harga saat opname.
+      await client.query(
+        `UPDATE stock_opname_items i
+         SET harga_snapshot = p.harga
+         FROM products p
+         WHERE i.product_id = p.id AND i.opname_id = $1`,
+        [id]
+      );
+
       await client.query(
         'UPDATE stock_opnames SET status = $1, finalized_by = $2, finalized_at = CURRENT_TIMESTAMP WHERE id = $3',
         ['FINAL', user_id, id]
@@ -286,8 +299,8 @@ class OpnameService {
         i.*, 
         p.nama, 
         p.satuan, 
-        COALESCE(p.harga, i.harga_snapshot, 0) as harga_snapshot,
-        (i.selisih * COALESCE(p.harga, i.harga_snapshot, 0)) as nilai_selisih 
+        COALESCE(i.harga_snapshot, p.harga, 0) as harga_snapshot,
+        (i.selisih * COALESCE(i.harga_snapshot, p.harga, 0)) as nilai_selisih
       FROM stock_opname_items i 
       JOIN products p ON i.product_id = p.id 
       WHERE i.opname_id = $1

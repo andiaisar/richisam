@@ -759,12 +759,13 @@ describe('Pengujian Menyeluruh Seluruh Fitur & Keamanan RichiStock', () => {
       expect(wsDay18.getCell('M4').value).toEqual({ formula: 'L4*C4', result: 180000 }); // Total Harga Pagi = 10 * 18000
 
       // Cek Sheet STOK OPNAME:
-      // Baris 4 (GULA): sebelumnya dummy 100 & harga 18 -> sekarang sinkron ke stok aktual 15 & harga master 18000
+      // Baris 4 (GULA): tanpa selisih tercatat -> jumlah sinkron ke stok aktual 15,
+      // tetapi HARGA tetap harga_snapshot dokumen FINAL (harga saat opname), tidak ditimpa harga master
       const wsOpn = wb.getWorksheet('STOK OPNAME');
       expect(wsOpn.getCell('C4').value).toBe(15); // SISTEM
       expect(wsOpn.getCell('D4').value).toBe(15); // FISIK
       expect(wsOpn.getCell('E4').value.formula).toBe('D4-C4'); // SELISIH
-      expect(wsOpn.getCell('F4').value).toBe(18000); // HARGA terkalibrasi (bukan 18!)
+      expect(wsOpn.getCell('F4').value).toBe(18); // HARGA = harga_snapshot opname, bukan harga master 18000
       expect(wsOpn.getCell('G4').value.formula).toBe('E4*F4'); // NILAI SELISIH
 
       // Baris 5 (WIFI): punya selisih tercatat (SISTEM=105, FISIK=15, SELISIH=-90, HARGA=300, NILAI SELISIH=-27000)

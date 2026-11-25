@@ -209,13 +209,14 @@ class RequestService {
             const sak = Math.max(0, saw - qty);
 
             await client.query(
-              `INSERT INTO stock_mutations (product_id, outlet_id, tanggal, shift, saw, masuk, keluar, sak, created_by, sumber_masuk, ticket_id) 
-               VALUES ($1, $2, $3, $4, $5, 0, $6, $7, $8, 'TIKET', $9)
+              `INSERT INTO stock_mutations (product_id, outlet_id, tanggal, shift, saw, masuk, keluar, sak, created_by, sumber_masuk, ticket_id, harga_snapshot) 
+               VALUES ($1, $2, $3, $4, $5, 0, $6, $7, $8, 'TIKET', $9, (SELECT harga FROM products WHERE id = $1))
                ON CONFLICT (product_id, outlet_id, tanggal, shift)
                DO UPDATE SET 
                  keluar = stock_mutations.keluar + EXCLUDED.keluar,
                  sak = EXCLUDED.sak,
-                 ticket_id = EXCLUDED.ticket_id`,
+                 ticket_id = EXCLUDED.ticket_id,
+                 harga_snapshot = COALESCE(stock_mutations.harga_snapshot, EXCLUDED.harga_snapshot)`,
               [item.product_id, CK_OUTLET_ID, tanggal, shift, saw, qty, sak, req_user.id, tiket.id]
             );
             await client.query('UPDATE stocks SET qty_current = $1 WHERE outlet_id = $2 AND product_id = $3', [sak, CK_OUTLET_ID, item.product_id]);
@@ -292,13 +293,14 @@ class RequestService {
           const sak = saw + qtyDiterima;
 
           await client.query(
-            `INSERT INTO stock_mutations (product_id, outlet_id, tanggal, shift, saw, masuk, keluar, sak, created_by, sumber_masuk, ticket_id) 
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'TIKET', $10)
+            `INSERT INTO stock_mutations (product_id, outlet_id, tanggal, shift, saw, masuk, keluar, sak, created_by, sumber_masuk, ticket_id, harga_snapshot) 
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'TIKET', $10, (SELECT harga FROM products WHERE id = $1))
              ON CONFLICT (product_id, outlet_id, tanggal, shift)
              DO UPDATE SET 
                masuk = stock_mutations.masuk + EXCLUDED.masuk,
                sak = EXCLUDED.sak,
-               ticket_id = EXCLUDED.ticket_id`,
+               ticket_id = EXCLUDED.ticket_id,
+               harga_snapshot = COALESCE(stock_mutations.harga_snapshot, EXCLUDED.harga_snapshot)`,
             [item.product_id, tiket.outlet_id, tanggal, shift, saw, qtyDiterima, 0, sak, req_user.id, tiket.id]
           );
 
@@ -447,13 +449,14 @@ class RequestService {
         const sak = saw + qtyToOutlet;
 
         await client.query(
-          `INSERT INTO stock_mutations (product_id, outlet_id, tanggal, shift, saw, masuk, keluar, sak, created_by, sumber_masuk, ticket_id) 
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'TIKET', $10)
+          `INSERT INTO stock_mutations (product_id, outlet_id, tanggal, shift, saw, masuk, keluar, sak, created_by, sumber_masuk, ticket_id, harga_snapshot) 
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'TIKET', $10, (SELECT harga FROM products WHERE id = $1))
            ON CONFLICT (product_id, outlet_id, tanggal, shift)
            DO UPDATE SET 
              masuk = stock_mutations.masuk + EXCLUDED.masuk,
              sak = EXCLUDED.sak,
-             ticket_id = EXCLUDED.ticket_id`,
+             ticket_id = EXCLUDED.ticket_id,
+             harga_snapshot = COALESCE(stock_mutations.harga_snapshot, EXCLUDED.harga_snapshot)`,
           [item.product_id, outlet_id, tanggal, shift, saw, qtyToOutlet, 0, sak, req_user.id, ticket.id]
         );
 
@@ -466,13 +469,14 @@ class RequestService {
           const sakCK = Number(sawCK) - qtyToOutlet;
 
           await client.query(
-            `INSERT INTO stock_mutations (product_id, outlet_id, tanggal, shift, saw, masuk, keluar, sak, created_by, sumber_masuk, ticket_id) 
-             VALUES ($1, $2, $3, $4, $5, 0, $6, $7, $8, 'TIKET', $9)
+            `INSERT INTO stock_mutations (product_id, outlet_id, tanggal, shift, saw, masuk, keluar, sak, created_by, sumber_masuk, ticket_id, harga_snapshot) 
+             VALUES ($1, $2, $3, $4, $5, 0, $6, $7, $8, 'TIKET', $9, (SELECT harga FROM products WHERE id = $1))
              ON CONFLICT (product_id, outlet_id, tanggal, shift)
              DO UPDATE SET 
                keluar = stock_mutations.keluar + EXCLUDED.keluar,
                sak = EXCLUDED.sak,
-               ticket_id = EXCLUDED.ticket_id`,
+               ticket_id = EXCLUDED.ticket_id,
+               harga_snapshot = COALESCE(stock_mutations.harga_snapshot, EXCLUDED.harga_snapshot)`,
             [item.product_id, CK_OUTLET_ID, tanggal, shift, sawCK, qtyToOutlet, sakCK, req_user.id, ticket.id]
           );
 
@@ -508,6 +512,10 @@ class RequestService {
       // Kekurangan barang baru diketahui setelah penerimaan dikonfirmasi (status SELESAI).
       if (parent.status !== 'SELESAI') {
         throw new Error('Tiket susulan hanya dapat dibuat dari tiket yang sudah diterima (SELESAI) dan memiliki kekurangan barang.');
+      }
+      // Satu tiket hanya boleh punya satu tiket susulan (penanda ditulis pada catatan tiket utama di bawah).
+      if ((parent.catatan || '').includes('[Telah dibuat pengiriman susulan')) {
+        throw new Error('Tiket susulan untuk tiket ini sudah pernah dibuat.');
       }
 
       if (req_user.role === 'STAF_CABANG' && Number(req_user.outlet_id) !== Number(parent.outlet_id)) {

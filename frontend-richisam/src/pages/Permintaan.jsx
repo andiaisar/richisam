@@ -393,6 +393,12 @@ const Permintaan = () => {
     }
   };
 
+  // Sisa permintaan yang belum diterima cabang: diminta - diterima (atau - dikirim bila belum ada angka terima).
+  // Sisa > 0 bisa terjadi karena CK mengirim sebagian maupun karena barang diterima kurang.
+  const sisaPermintaan = (it) => (parseInt(it.qty_diminta, 10) || 0)
+    - (parseInt(it.qty_diterima !== null && it.qty_diterima !== undefined ? it.qty_diterima : it.qty_dikirim, 10) || 0);
+  const kodeSusulan = (t) => ((t?.catatan || '').match(/\[Telah dibuat pengiriman susulan: ([^\]]+)\]/) || [])[1] || null;
+
   // Surat Jalan baru boleh dicetak setelah tiket diproses CK (DIPROSES/DIKIRIM/SELESAI), bukan saat masih DIAJUKAN.
   const canPrintSuratJalan = (t) => !isOutletStaff && ['DIPROSES', 'DIKIRIM', 'SELESAI'].includes(t?.status);
 
@@ -1289,16 +1295,23 @@ const Permintaan = () => {
                           ✓ Tiket telah diselesaikan. Stok cabang telah bertambah sesuai fisik barang yang diterima.
                         </p>
                         
-                        {/* Tombol Buat Pengiriman Susulan Jika Ada Selisih */}
-                        {selectedTicket.ada_selisih && detailItems.some(it => (parseInt(it.qty_diminta, 10) - (parseInt(it.qty_diterima !== null && it.qty_diterima !== undefined ? it.qty_diterima : it.qty_dikirim, 10) || 0)) > 0) && (
+                        {/* Tiket susulan yang sudah dibuat dari tiket ini */}
+                        {kodeSusulan(selectedTicket) && (
+                          <p className="text-xs text-amber-800 text-center font-semibold">
+                            Tiket susulan sudah dibuat untuk tiket ini: {kodeSusulan(selectedTicket)}
+                          </p>
+                        )}
+
+                        {/* Tombol Buat Pengiriman Susulan bila masih ada sisa permintaan */}
+                        {!kodeSusulan(selectedTicket) && detailItems.some(it => sisaPermintaan(it) > 0) && (
                           <div className="p-4 bg-amber-50 border border-amber-200 rounded-2xl flex flex-col sm:flex-row items-center justify-between gap-3">
                             <div className="text-xs text-amber-900">
                               <strong className="block text-amber-950 font-bold mb-0.5">
                                 {isOutletStaff ? 'Minta Pengiriman Susulan (Backorder)?' : 'Informasi Kekurangan Barang (Susulan)'}
                               </strong>
                               {isOutletStaff
-                                ? 'Terdapat kekurangan barang pada penerimaan fisik di outlet. Klik tombol di samping untuk mengajukan tiket susulan agar Central Kitchen segera menyiapkan dan mengirim sisa bahan.'
-                                : 'Terdapat kekurangan/selisih barang pada penerimaan tiket cabang ini. Pengajuan susulan dilakukan oleh staf cabang pemohon dan akan otomatis muncul di antrean tiket masuk.'}
+                                ? 'Masih ada bahan yang belum diterima sesuai jumlah permintaan, baik karena dikirim sebagian oleh Central Kitchen maupun diterima kurang. Klik tombol di samping untuk mengajukan tiket susulan agar sisa bahan segera dikirim.'
+                                : 'Masih ada bahan yang belum diterima sesuai jumlah permintaan pada tiket cabang ini. Pengajuan susulan dilakukan oleh staf cabang pemohon dan akan otomatis muncul di antrean tiket masuk.'}
                             </div>
                             {isOutletStaff && (
                               <button

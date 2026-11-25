@@ -224,7 +224,10 @@ const Defect = () => {
                     </td>
                     <td className="px-6 py-4 font-medium text-ink">{d.product_name}</td>
                     {user?.role !== 'STAF_CABANG' && <td className="px-6 py-4 text-ink/80">{d.outlet_name}</td>}
-                    <td className="px-6 py-4 font-semibold text-ink">{d.qty}</td>
+                    <td className="px-6 py-4 font-semibold text-ink">
+                      {d.qty}
+                      {d.tipe && <span className="block text-[10px] font-bold uppercase tracking-wider text-muted">{d.tipe}</span>}
+                    </td>
                     <td className="px-6 py-4 text-ink/70 truncate max-w-[200px]" title={d.deskripsi || d.keterangan}>
                       {d.deskripsi || d.keterangan || '-'}
                     </td>
@@ -331,7 +334,8 @@ const Defect = () => {
               <div className="mb-4 text-sm text-ink/80 space-y-2 bg-cream p-3 rounded-lg border border-line">
                 <p><span className="font-medium text-ink">Cabang:</span> {selectedDefect.outlet_name}</p>
                 <p><span className="font-medium text-ink">Produk:</span> {selectedDefect.product_name}</p>
-                <p><span className="font-medium text-ink">Jumlah:</span> {selectedDefect.qty} ({selectedDefect.tipe})</p>
+                <p><span className="font-medium text-ink">Jumlah:</span> {selectedDefect.qty}</p>
+                <p><span className="font-medium text-ink">Jenis:</span> {selectedDefect.tipe || '-'}</p>
                 <p><span className="font-medium text-ink">Keterangan:</span> {selectedDefect.deskripsi || selectedDefect.keterangan || '-'}</p>
                 <p className="flex items-center gap-2"><span className="font-medium text-ink">Status:</span> <StatusBadge status={selectedDefect.status} /></p>
                 {selectedDefect.foto_url && (

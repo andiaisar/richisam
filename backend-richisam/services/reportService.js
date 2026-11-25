@@ -280,13 +280,15 @@ class ReportService {
   static async getMonthlyRecap(outlet_id, bulan, tahun) {
     await MutationService.healAccidentalMassZeroMutations();
     await OpnameService.syncOpnameSnapshots();
+    // Lengkapi harga_snapshot yang masih kosong (data lama). Harga yang sudah terekam
+    // tidak ditimpa agar nilai historis tidak berubah ketika harga master diperbarui.
     try {
       await pool.query(
         `UPDATE stock_mutations m
          SET harga_snapshot = p.harga
          FROM products p
          WHERE m.product_id = p.id
-           AND m.harga_snapshot IS DISTINCT FROM p.harga`
+           AND m.harga_snapshot IS NULL`
       );
     } catch (_) {}
 
@@ -386,7 +388,7 @@ class ReportService {
         o.tipe,
         COALESCE(SUM(m.masuk), 0) as total_masuk,
         COALESCE(SUM(m.keluar), 0) as total_keluar,
-        COALESCE(SUM(m.keluar * COALESCE(p.harga, m.harga_snapshot, 0)), 0) as nilai_pemakaian,
+        COALESCE(SUM(m.keluar * COALESCE(m.harga_snapshot, p.harga, 0)), 0) as nilai_pemakaian,
         COALESCE((
           SELECT SUM(d.qty)
           FROM defect_reports d
@@ -475,13 +477,15 @@ class ReportService {
     // 1. Sinkronkan snapshot harga & stok opname sebelum ekspor agar seluruh angka akurat
     await MutationService.healAccidentalMassZeroMutations();
     await OpnameService.syncOpnameSnapshots();
+    // Lengkapi harga_snapshot yang masih kosong (data lama). Harga yang sudah terekam
+    // tidak ditimpa agar nilai historis tidak berubah ketika harga master diperbarui.
     try {
       await pool.query(
         `UPDATE stock_mutations m
          SET harga_snapshot = p.harga
          FROM products p
          WHERE m.product_id = p.id
-           AND m.harga_snapshot IS DISTINCT FROM p.harga`
+           AND m.harga_snapshot IS NULL`
       );
     } catch (_) {}
 
@@ -825,7 +829,11 @@ class ReportService {
         ? (hasRecordedDiff ? parseFloat(it.qty_fisik) : fallbackStock)
         : sistemVal;
       const selisihVal = fisikVal - sistemVal;
-      const hargaMaster = parseFloat(p.harga || 0);
+      // Nilai selisih memakai harga yang terekam pada dokumen opname (harga_snapshot);
+      // harga master hanya dipakai bila bahan tidak ada di dokumen opname.
+      const hargaMaster = it && it.harga_snapshot !== null && it.harga_snapshot !== undefined
+        ? parseFloat(it.harga_snapshot)
+        : parseFloat(p.harga || 0);
       const nilaiSelisihVal = selisihVal * hargaMaster;
 
       totalSistem += sistemVal;

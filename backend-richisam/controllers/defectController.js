@@ -70,7 +70,7 @@ const defectSchema = z.object({
   qty: z.coerce.number().int().positive(),
   keterangan: z.string().optional(),
   deskripsi: z.string().optional(),
-  tipe: z.string().optional(),
+  tipe: z.enum(['RETUR', 'BUANG', 'RUSAK']).optional().default('RETUR'),
   batch_id: z.coerce.number().int().positive().optional()
 });
 
@@ -126,7 +126,8 @@ exports.reportDefect = async (req, res) => {
       parsed.data.qty, 
       deskripsi, 
       foto_url, 
-      req.user.id
+      req.user.id,
+      parsed.data.tipe
     );
 
     if (parsed.data.batch_id) {

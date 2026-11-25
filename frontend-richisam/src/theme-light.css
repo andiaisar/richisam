@@ -134,6 +134,7 @@ html[data-theme="light"] :is(
   [class~="bg-[#251D19]"],
   [class~="bg-[#241A16]"],
   [class~="bg-stone-800"],
+  [class~="bg-stone-800/80"],
   [class~="bg-stone-700"]
 ) {
   background-color: var(--lt-soft) !important;
@@ -143,7 +144,8 @@ html[data-theme="light"] :is(
   [class~="hover:bg-[#342720]"],
   [class~="hover:bg-[#2B231E]"],
   [class~="hover:bg-[#221B17]"],
-  [class~="hover:bg-[#1E1714]"]
+  [class~="hover:bg-[#1E1714]"],
+  [class~="hover:bg-stone-800/50"]
 ):hover {
   background-color: var(--lt-soft-hover) !important;
 }

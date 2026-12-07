@@ -9,7 +9,7 @@ class StockService {
       JOIN par_stocks ps ON s.product_id = ps.product_id AND s.outlet_id = ps.outlet_id
       JOIN products p ON s.product_id = p.id
       JOIN outlets o ON s.outlet_id = o.id
-      WHERE s.qty_current <= ps.min_qty AND p.is_active = true
+      WHERE ps.min_qty > 0 AND s.qty_current <= ps.min_qty AND p.is_active = true
     `;
     const params = [];
     if (outlet_id) {

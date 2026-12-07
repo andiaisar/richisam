@@ -1,4 +1,5 @@
 const jwt = require('jsonwebtoken');
+const { getJwtSecret } = require('../utils/jwtSecret');
 const bcrypt = require('bcrypt');
 const pool = require('../config/db');
 
@@ -94,7 +95,7 @@ describe('Pengujian Menyeluruh Seluruh Fitur & Keamanan RichiStock', () => {
     it('Middleware authenticate memvalidasi JWT dan authorize membatasi role', async () => {
       const token = jwt.sign(
         { id: 5, role: 'STAF_CABANG', outlet_id: 2 },
-        process.env.JWT_SECRET || 'secret123'
+        getJwtSecret()
       );
       const req = { headers: { authorization: `Bearer ${token}` } };
       const res = mockRes();
@@ -114,7 +115,7 @@ describe('Pengujian Menyeluruh Seluruh Fitur & Keamanan RichiStock', () => {
     it('Middleware authenticate menolak token milik akun yang sudah dinonaktifkan', async () => {
       const token = jwt.sign(
         { id: 9, role: 'STAF_CABANG', outlet_id: 2 },
-        process.env.JWT_SECRET || 'secret123'
+        getJwtSecret()
       );
       const req = { headers: { authorization: `Bearer ${token}` } };
       const res = mockRes();

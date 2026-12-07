@@ -1,6 +1,7 @@
 const pool = require('../config/db');
 const bcrypt = require('bcrypt');
 const jwt = require('jsonwebtoken');
+const { getJwtSecret } = require('../utils/jwtSecret');
 const { z } = require('zod');
 
 const loginSchema = z.object({
@@ -54,7 +55,7 @@ const login = async (req, res) => {
         outlet_id: user.outlet_id,
         outlet_name: user.outlet_name
       },
-      process.env.JWT_SECRET || 'secret123',
+      getJwtSecret(),
       { expiresIn: process.env.JWT_EXPIRES_IN || '1d' }
     );
 

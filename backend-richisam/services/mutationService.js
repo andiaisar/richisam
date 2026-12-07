@@ -5,118 +5,6 @@ const AuditService = require('./auditService');
 const { currentShift } = require('../utils/shiftClock');
 
 class MutationService {
-  static _lastHealTime = 0;
-
-  static async healAccidentalMassZeroMutations() {
-    if (process.env.JEST_WORKER_ID) return;
-    const now = Date.now();
-    if (now - this._lastHealTime < 60000) return;
-    try {
-      // 1. Bersihkan baris mutasi mass-zero akibat default sak=0 (ketika >= 10 produk dalam 1 shift mengalami masuk=0, sak=0, keluar=saw)
-      const delRes = await pool.query(`
-        WITH affected_shifts AS (
-          SELECT outlet_id, tanggal, shift
-          FROM stock_mutations
-          WHERE masuk = 0 AND sak = 0 AND keluar = saw AND saw > 0
-          GROUP BY outlet_id, tanggal, shift
-          HAVING COUNT(*) >= 10
-        )
-        DELETE FROM stock_mutations m
-        USING affected_shifts a
-        WHERE m.outlet_id = a.outlet_id
-          AND m.tanggal = a.tanggal
-          AND m.shift = a.shift
-          AND m.masuk = 0 AND m.sak = 0 AND m.keluar = m.saw AND m.saw > 0
-        RETURNING m.outlet_id, m.product_id
-      `);
-
-      // 2. Bersihkan baris kosong berantai (saw=0, masuk=0, keluar=0, sak=0)
-      await pool.query(`
-        DELETE FROM stock_mutations
-        WHERE saw = 0 AND masuk = 0 AND keluar = 0 AND sak = 0
-      `);
-
-      // 3. Sinkronkan rantai SAW -> SAK antar shift (PAGI -> SORE -> MIDNIGHT) dan pastikan rumus K = SAW + M - SAK selalu konsisten
-      await pool.query(`
-        WITH ordered_muts AS (
-          SELECT 
-            m.id,
-            m.outlet_id,
-            m.product_id,
-            m.saw,
-            m.masuk,
-            m.keluar,
-            m.sak,
-            COALESCE(
-              LAG(m.sak) OVER (
-                PARTITION BY m.outlet_id, m.product_id 
-                ORDER BY m.tanggal ASC, (CASE m.shift WHEN 'PAGI' THEN 1 WHEN 'SORE' THEN 2 WHEN 'MIDNIGHT' THEN 3 ELSE 0 END) ASC, m.id ASC
-              ),
-              CASE WHEN m.saw = 0 THEN ob.qty ELSE m.saw END
-            ) AS expected_saw
-          FROM stock_mutations m
-          LEFT JOIN opening_balances ob ON ob.outlet_id = m.outlet_id AND ob.product_id = m.product_id
-        )
-        UPDATE stock_mutations m
-        SET 
-          saw = o.expected_saw,
-          sak = GREATEST(0, o.expected_saw + m.masuk - GREATEST(0, m.keluar)),
-          keluar = GREATEST(0, o.expected_saw + m.masuk - GREATEST(0, o.expected_saw + m.masuk - GREATEST(0, m.keluar))),
-          updated_at = CURRENT_TIMESTAMP
-        FROM ordered_muts o
-        WHERE m.id = o.id
-          AND o.expected_saw IS NOT NULL
-          AND m.saw IS DISTINCT FROM o.expected_saw
-      `);
-
-      // 3b. Pastikan seluruh baris mutasi memiliki nilai keluar = GREATEST(0, saw + masuk - sak) agar Tutup Shift 100% klop dengan Mutasi Stok
-      await pool.query(`
-        UPDATE stock_mutations
-        SET 
-          keluar = GREATEST(0, saw + masuk - sak),
-          sak = GREATEST(0, saw + masuk - GREATEST(0, saw + masuk - sak)),
-          updated_at = CURRENT_TIMESTAMP
-        WHERE keluar IS DISTINCT FROM GREATEST(0, saw + masuk - sak)
-      `);
-
-      // 4. Jika ada baris yang dipulihkan atau ada stok 0 tanpa mutasi sak=0, kembalikan qty_current ke saldo valid terakhir
-      if (delRes.rowCount > 0) {
-        await pool.query(`
-          UPDATE stocks s
-          SET qty_current = COALESCE(
-            (
-              SELECT m.sak
-              FROM stock_mutations m
-              WHERE m.outlet_id = s.outlet_id AND m.product_id = s.product_id
-              ORDER BY m.tanggal DESC,
-                       (CASE m.shift WHEN 'MIDNIGHT' THEN 3 WHEN 'SORE' THEN 2 WHEN 'PAGI' THEN 1 ELSE 0 END) DESC,
-                       m.id DESC
-              LIMIT 1
-            ),
-            (
-              SELECT NULLIF(ob.qty, 0)
-              FROM opening_balances ob
-              WHERE ob.outlet_id = s.outlet_id AND ob.product_id = s.product_id
-              LIMIT 1
-            ),
-            CASE WHEN o.tipe = 'PUSAT' THEN 500 ELSE 100 END
-          ),
-          updated_at = CURRENT_TIMESTAMP
-          FROM outlets o
-          WHERE s.outlet_id = o.id
-            AND s.qty_current = 0
-            AND NOT EXISTS (
-              SELECT 1 FROM stock_mutations m2
-              WHERE m2.outlet_id = s.outlet_id AND m2.product_id = s.product_id AND m2.sak = 0
-            )
-        `);
-      }
-      this._lastHealTime = Date.now();
-    } catch (err) {
-      console.error('Error in healAccidentalMassZeroMutations:', err.message);
-    }
-  }
-
   static getPreviousShift(dateStr, shift) {
     const dateObj = new Date(dateStr);
     if (shift === 'MIDNIGHT') return { date: dateStr, shift: 'SORE' };
@@ -138,7 +26,6 @@ class MutationService {
   }
 
   static async getMutationForm(outlet_id, tanggal, shift) {
-    await this.healAccidentalMassZeroMutations();
     this.getPreviousShift(tanggal, shift);
 
     const res = await pool.query(

@@ -1,5 +1,4 @@
 const pool = require('../config/db');
-const MutationService = require('./mutationService');
 
 class AnalyticsService {
   /**
@@ -143,7 +142,6 @@ class AnalyticsService {
    * Mengambil Data Grafik Visual Analytics (Line, Bar, Donut, Stacked)
    */
   static async getVisualCharts(outlet_id = null, bulan = null, tahun = null) {
-    await MutationService.healAccidentalMassZeroMutations();
     const parsedOutletId = outlet_id ? parseInt(outlet_id, 10) : null;
     const hasOutlet = Number.isInteger(parsedOutletId) && parsedOutletId > 0;
     const hasExplicitPeriod =

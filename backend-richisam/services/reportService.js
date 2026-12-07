@@ -1,7 +1,6 @@
 const pool = require('../config/db');
 const ExcelJS = require('exceljs');
 const OpnameService = require('./opnameService');
-const MutationService = require('./mutationService');
 
 class ReportService {
   static async getMutationsReport(outlet_id, start_date, end_date) {
@@ -56,7 +55,6 @@ class ReportService {
   }
 
   static async getDashboardStats(outlet_id, bulan = null, tahun = null) {
-    await MutationService.healAccidentalMassZeroMutations();
     const hasExplicitPeriod =
       bulan !== null && bulan !== undefined && bulan !== '' &&
       tahun !== null && tahun !== undefined && tahun !== '';
@@ -278,7 +276,6 @@ class ReportService {
   }
 
   static async getMonthlyRecap(outlet_id, bulan, tahun) {
-    await MutationService.healAccidentalMassZeroMutations();
     await OpnameService.syncOpnameSnapshots();
     // Lengkapi harga_snapshot yang masih kosong (data lama). Harga yang sudah terekam
     // tidak ditimpa agar nilai historis tidak berubah ketika harga master diperbarui.
@@ -475,7 +472,6 @@ class ReportService {
 
   static async exportMonthlyExcel(outlet_id, bulan, tahun) {
     // 1. Sinkronkan snapshot harga & stok opname sebelum ekspor agar seluruh angka akurat
-    await MutationService.healAccidentalMassZeroMutations();
     await OpnameService.syncOpnameSnapshots();
     // Lengkapi harga_snapshot yang masih kosong (data lama). Harga yang sudah terekam
     // tidak ditimpa agar nilai historis tidak berubah ketika harga master diperbarui.

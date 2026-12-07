@@ -61,28 +61,24 @@ class ImportService {
 
         report.total_rows_processed++;
 
-        // Helper to get number
+        // Sel kosong berarti shift tersebut belum dicatat (null), BUKAN 0. Jika dianggap 0,
+        // kolom shift yang belum diisi di lembar Excel akan tercatat sebagai seluruh bahan habis.
         const getNum = (col) => {
           const val = row.getCell(col).value;
           if (typeof val === 'number') return val;
-          if (val && typeof val === 'object' && val.result !== undefined) return val.result;
-          return 0;
+          if (val && typeof val === 'object' && typeof val.result === 'number') return val.result; // sel rumus
+          if (typeof val === 'string' && val.trim() !== '' && !isNaN(Number(val))) return Number(val);
+          return null;
+        };
+        const ambilShift = (shiftName, colMasuk, colSak) => {
+          const sak = getNum(colSak);
+          if (sak === null) return; // SAK kosong: bahan ini dilewati untuk shift tersebut
+          shiftData[shiftName].push({ product_id, masuk: getNum(colMasuk) ?? 0, sak });
         };
 
-        // MIDNIGHT: E=5, F=6
-        const mMid = getNum(5);
-        const sakMid = getNum(6);
-        shiftData.MIDNIGHT.push({ product_id, masuk: mMid, sak: sakMid });
-
-        // PAGI: J=10, K=11
-        const mPagi = getNum(10);
-        const sakPagi = getNum(11);
-        shiftData.PAGI.push({ product_id, masuk: mPagi, sak: sakPagi });
-
-        // SORE: O=15, P=16
-        const mSore = getNum(15);
-        const sakSore = getNum(16);
-        shiftData.SORE.push({ product_id, masuk: mSore, sak: sakSore });
+        ambilShift('MIDNIGHT', 5, 6);   // MIDNIGHT: E=5 (Masuk), F=6 (SAK)
+        ambilShift('PAGI', 10, 11);     // PAGI: J=10, K=11
+        ambilShift('SORE', 15, 16);     // SORE: O=15, P=16
         
         // Outlet (Kolom V = 22) - Currently we just parse it as requested, but mutating it requires knowing the exact outlet ID of the branch, which we don't have.
         // The prompt says "Ambil nilai input ... serta Outlet (kolom V)", we have parsed it but not saving it anywhere unless specifically instructed how.

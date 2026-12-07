@@ -1,16 +1,11 @@
 const ReportService = require('../services/reportService');
 const AnalyticsService = require('../services/analyticsService');
 const StockService = require('../services/stockService');
-const MutationService = require('../services/mutationService');
 const pool = require('../config/db');
 
 jest.mock('../config/db', () => ({
   connect: jest.fn(),
   query: jest.fn(),
-}));
-
-jest.mock('../services/mutationService', () => ({
-  healAccidentalMassZeroMutations: jest.fn().mockResolvedValue(true),
 }));
 
 describe('Dashboard Data Testing (ReportService & AnalyticsService)', () => {
@@ -84,7 +79,9 @@ describe('Dashboard Data Testing (ReportService & AnalyticsService)', () => {
 
       const stats = await ReportService.getDashboardStats(2, null, null);
 
-      expect(MutationService.healAccidentalMassZeroMutations).toHaveBeenCalled();
+      // Membuka dashboard hanya membaca data: tidak ada mutasi yang diubah atau dihapus
+      const penulisan = pool.query.mock.calls.filter(([sql]) => /\b(UPDATE|DELETE|INSERT)\b/i.test(sql));
+      expect(penulisan).toHaveLength(0);
       expect(stats.total_cabang).toBe(1);
       expect(stats.total_produk).toBe(69);
       expect(stats.total_stok_menipis).toBe(14);

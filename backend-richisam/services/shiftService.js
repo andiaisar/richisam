@@ -20,11 +20,6 @@ class ShiftService {
    * Ambil ringkasan aktivitas operasional shift untuk ditinjau sebelum tutup buku
    */
   static async getShiftSummary(outletId, date, shiftName) {
-    try {
-      const MutationService = require('./mutationService');
-      await MutationService.healAccidentalMassZeroMutations();
-    } catch (_) {}
-
     // 1. Cek status closing yang sudah ada
     const closingRes = await pool.query(
       `SELECT sc.*, u.nama as closed_by_nama, o.nama as outlet_nama
@@ -105,11 +100,6 @@ class ShiftService {
    * Tutup Buku & Kunci Shift (Shift Closing)
    */
   static async closeShift({ outletId, date, shiftName, notes = '', userId, userRole, userName, ipAddress = null }) {
-    try {
-      const MutationService = require('./mutationService');
-      await MutationService.healAccidentalMassZeroMutations();
-    } catch (_) {}
-
     // 1. Periksa apakah sudah terkunci
     const checkRes = await pool.query(
       `SELECT id, status FROM shift_closings 

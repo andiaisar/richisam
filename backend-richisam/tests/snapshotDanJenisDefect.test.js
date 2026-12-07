@@ -17,7 +17,6 @@ const pool = require('../config/db');
 const OpnameService = require('../services/opnameService');
 const DefectService = require('../services/defectService');
 const ReportService = require('../services/reportService');
-const MutationService = require('../services/mutationService');
 const defectController = require('../controllers/defectController');
 
 const mockRes = () => {
@@ -59,7 +58,6 @@ describe('harga_snapshot sebagai snapshot harga', () => {
   });
 
   test('rekap bulanan hanya melengkapi harga_snapshot yang kosong, tidak menimpa', async () => {
-    jest.spyOn(MutationService, 'healAccidentalMassZeroMutations').mockResolvedValue();
     jest.spyOn(OpnameService, 'syncOpnameSnapshots').mockResolvedValue();
     await ReportService.getMonthlyRecap(1, 11, 2026).catch(() => {});
     const q = pool.query.mock.calls.map((c) => c[0]).find((s) => s.includes('UPDATE stock_mutations'));

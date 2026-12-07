@@ -2,6 +2,7 @@ const pool = require('../config/db');
 const NotificationService = require('./notificationService');
 const ShiftService = require('./shiftService');
 const AuditService = require('./auditService');
+const { currentShift } = require('../utils/shiftClock');
 
 class MutationService {
   static _lastHealTime = 0;
@@ -282,6 +283,89 @@ class MutationService {
       'INSERT INTO stocks (outlet_id, product_id, qty_current, updated_at) VALUES ($1, $2, $3, CURRENT_TIMESTAMP) ON CONFLICT (outlet_id, product_id) DO UPDATE SET qty_current = EXCLUDED.qty_current, updated_at = EXCLUDED.updated_at',
       [outlet_id, product_id, latestSak]
     );
+  }
+
+  /**
+   * Penyesuaian hasil stok opname dicatat sebagai mutasi pada shift operasional saat ini,
+   * sehingga SAK shift tersebut = hasil hitung fisik dan rantai SAW = SAK shift sebelumnya
+   * tetap utuh. Kekurangan fisik dicatat sebagai Keluar, kelebihan fisik sebagai Masuk.
+   * Tanpa pencatatan ini, penyimpanan mutasi berikutnya akan mengembalikan stok ke angka lama.
+   * Dipanggil di dalam transaksi finalisasi opname (client yang sama).
+   */
+  static async recordOpnameAdjustment(client, { outlet_id, product_id, qty_fisik, user_id }) {
+    const { tanggal, shift } = currentShift();
+    const fisik = Number(qty_fisik);
+
+    const locked = await client.query(
+      `SELECT 1 FROM shift_closings WHERE outlet_id = $1 AND shift_date = $2::date AND shift_name = $3 AND status = 'CLOSED'`,
+      [outlet_id, tanggal, shift]
+    );
+    if (locked.rows.length > 0) {
+      throw new Error(`Shift ${shift} ${tanggal} di lokasi opname sudah ditutup & dikunci. Buka kunci shift tersebut terlebih dahulu agar penyesuaian stok dapat dicatat.`);
+    }
+
+    const exist = await client.query(
+      `SELECT id, saw, masuk, keluar, sak FROM stock_mutations
+       WHERE outlet_id = $1 AND product_id = $2 AND tanggal = $3::date AND shift = $4::shift_enum
+       FOR UPDATE`,
+      [outlet_id, product_id, tanggal, shift]
+    );
+
+    if (exist.rows.length > 0) {
+      const row = exist.rows[0];
+      const delta = fisik - Number(row.sak);
+      if (delta !== 0) {
+        await client.query(
+          'UPDATE stock_mutations SET masuk = $1, keluar = $2, sak = $3, updated_at = CURRENT_TIMESTAMP WHERE id = $4',
+          [Number(row.masuk) + Math.max(0, delta), Number(row.keluar) + Math.max(0, -delta), fisik, row.id]
+        );
+      }
+    } else {
+      const prevMut = await client.query(
+        `SELECT sak FROM stock_mutations
+         WHERE outlet_id = $1 AND product_id = $2
+           AND (
+             tanggal < $3::date
+             OR (
+               tanggal = $3::date
+               AND (CASE shift::text WHEN 'PAGI' THEN 1 WHEN 'SORE' THEN 2 WHEN 'MIDNIGHT' THEN 3 ELSE 0 END)
+                 < (CASE $4::text WHEN 'PAGI' THEN 1 WHEN 'SORE' THEN 2 WHEN 'MIDNIGHT' THEN 3 ELSE 0 END)
+             )
+           )
+         ORDER BY tanggal DESC,
+                  (CASE shift::text WHEN 'MIDNIGHT' THEN 3 WHEN 'SORE' THEN 2 WHEN 'PAGI' THEN 1 ELSE 0 END) DESC,
+                  id DESC
+         LIMIT 1`,
+        [outlet_id, product_id, tanggal, shift]
+      );
+
+      let saw;
+      if (prevMut.rows.length > 0) {
+        saw = Number(prevMut.rows[0].sak);
+      } else {
+        const opBal = await client.query(
+          `SELECT COALESCE(
+             (SELECT qty FROM opening_balances WHERE outlet_id = $1 AND product_id = $2 LIMIT 1),
+             (SELECT qty_current FROM stocks WHERE outlet_id = $1 AND product_id = $2 LIMIT 1),
+             0
+           ) AS qty`,
+          [outlet_id, product_id]
+        );
+        saw = Number(opBal.rows[0]?.qty ?? 0);
+      }
+
+      const delta = fisik - saw;
+      await client.query(
+        `INSERT INTO stock_mutations (product_id, outlet_id, tanggal, shift, saw, masuk, keluar, sak, harga_snapshot, created_by, sumber_masuk)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, (SELECT harga FROM products WHERE id = $1), $9, 'MANUAL')`,
+        [product_id, outlet_id, tanggal, shift, saw, Math.max(0, delta), Math.max(0, -delta), fisik, user_id]
+      );
+    }
+
+    // Sinkronkan shift sesudahnya (bila ada) dan saldo berjalan di tabel stocks
+    const errors = [];
+    await this._resyncFollowingShifts(client, outlet_id, product_id, tanggal, shift, errors);
+    if (errors.length > 0) throw new Error(errors[0].message);
   }
 
   static async createMutations(outlet_id, tanggal, shift, items, user_id) {

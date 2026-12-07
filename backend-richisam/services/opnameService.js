@@ -1,4 +1,6 @@
 const pool = require('../config/db');
+const MutationService = require('./mutationService');
+const NotificationService = require('./notificationService');
 
 class OpnameService {
   // Hanya dokumen DRAFT yang disinkronkan. Dokumen FINAL adalah arsip: harga_snapshot dan
@@ -194,13 +196,16 @@ class OpnameService {
 
   static async finalizeOpname(id, apply_adjustment, user_id) {
     const client = await pool.connect();
+    const adjustedProducts = [];
+    let outletId = null;
     try {
       await client.query('BEGIN');
-      
+
       const opn = await client.query('SELECT * FROM stock_opnames WHERE id = $1 FOR UPDATE', [id]);
       if (opn.rows.length === 0) throw new Error('Opname tidak ditemukan');
       if (opn.rows[0].status === 'FINAL') throw new Error('Opname FINAL tidak bisa diedit');
-      
+      outletId = opn.rows[0].outlet_id;
+
       const items = await client.query('SELECT * FROM stock_opname_items WHERE opname_id = $1', [id]);
       const asset_items = await client.query('SELECT * FROM asset_opname_items WHERE opname_id = $1', [id]);
       
@@ -223,13 +228,17 @@ class OpnameService {
       }
       
       if (apply_adjustment) {
-        // Update stock
+        // Selisih bahan baku dicatat sebagai mutasi shift berjalan (bukan hanya menimpa saldo),
+        // agar hasil opname tidak tertimpa kembali saat mutasi berikutnya disimpan.
         for (let item of items.rows) {
-          if (item.selisih !== 0) {
-             await client.query(
-                'UPDATE stocks SET qty_current = $1, updated_at = CURRENT_TIMESTAMP WHERE outlet_id = $2 AND product_id = $3',
-                [item.qty_fisik, opn.rows[0].outlet_id, item.product_id]
-             );
+          if (Number(item.selisih) !== 0) {
+            await MutationService.recordOpnameAdjustment(client, {
+              outlet_id: opn.rows[0].outlet_id,
+              product_id: item.product_id,
+              qty_fisik: item.qty_fisik,
+              user_id
+            });
+            adjustedProducts.push(item.product_id);
           }
         }
         
@@ -265,6 +274,15 @@ class OpnameService {
       throw e;
     } finally {
       client.release();
+    }
+
+    // Peringatan par stock dievaluasi ulang untuk bahan yang stoknya disesuaikan
+    for (const product_id of adjustedProducts) {
+      try {
+        await NotificationService.checkParStock(outletId, product_id);
+      } catch (e) {
+        console.error('Gagal memeriksa par stock setelah opname:', e.message);
+      }
     }
   }
 

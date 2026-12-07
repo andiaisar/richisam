@@ -922,10 +922,14 @@ const Permintaan = () => {
                                     <input
                                       type="number"
                                       min="0"
+                                      max={qtyKirim}
                                       value={item.qty_diterima !== undefined ? item.qty_diterima : qtyKirim}
                                       onChange={(e) => {
                                         const next = [...detailItems];
-                                        next[idx].qty_diterima = e.target.value === '' ? '' : parseInt(e.target.value, 10);
+                                        // Jumlah diterima tidak boleh melebihi jumlah yang dikirim Central Kitchen
+                                        next[idx].qty_diterima = e.target.value === ''
+                                          ? ''
+                                          : Math.min(qtyKirim, Math.max(0, parseInt(e.target.value, 10) || 0));
                                         setDetailItems(next);
                                       }}
                                       className={`w-20 px-2 py-1.5 border rounded-lg text-center font-bold text-sm focus:outline-none transition-all ${
@@ -1245,12 +1249,13 @@ const Permintaan = () => {
                                     onChange={e => setUpdateData({...updateData, status: e.target.value})} 
                                     className="w-full px-3 py-2 bg-white border border-line rounded-lg text-sm focus:outline-none focus:border-richisam-orange mb-3 font-medium"
                                   >
-                                    {selectedTicket.status === 'DIAJUKAN' && (
-                                      <option value="DIPROSES">DIPROSES (Sedang Disiapkan / Menunggu Stok di Gudang CK)</option>
+                                    <option value="DIPROSES">DIPROSES (Sedang Disiapkan / Menunggu Stok di Gudang CK)</option>
+                                    {/* Tiket wajib diproses dulu sebelum dikirim: DIAJUKAN → DIPROSES → DIKIRIM */}
+                                    {selectedTicket.status === 'DIPROSES' && (
+                                      <option value="DIKIRIM" disabled={totalKirim === 0}>
+                                        {totalKirim === 0 ? 'DIKIRIM (Terkunci: Semua Barang 0 / Stok Kosong)' : 'DIKIRIM (Kirim ke Cabang & Potong Stok CK)'}
+                                      </option>
                                     )}
-                                    <option value="DIKIRIM" disabled={totalKirim === 0}>
-                                      {totalKirim === 0 ? 'DIKIRIM (Terkunci: Semua Barang 0 / Stok Kosong)' : 'DIKIRIM (Kirim ke Cabang & Potong Stok CK)'}
-                                    </option>
                                   </select>
                                   
                                   {totalKirim === 0 && (

@@ -15,6 +15,13 @@ const requestSchema = z.object({
 }, {
   message: 'Harap masukkan produk dan jumlah yang diminta',
   path: ['items']
+}).refine(data => {
+  if (!data.items) return true;
+  const ids = data.items.map(item => Number(item.product_id));
+  return new Set(ids).size === ids.length;
+}, {
+  message: 'Bahan yang sama tidak boleh dipilih lebih dari satu kali dalam satu tiket',
+  path: ['items']
 });
 
 const updateSchema = z.object({

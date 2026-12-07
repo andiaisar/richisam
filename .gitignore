@@ -1,0 +1,12 @@
+# Dependensi (dipasang ulang dari package.json, tidak perlu disimpan di git)
+node_modules/
+
+# File rahasia environment (isi asli hanya ada di laptop dan di pengaturan Vercel)
+.env
+.env.*
+!.env.example
+
+# Hasil build dan log
+dist/
+*.log
+.vercel/

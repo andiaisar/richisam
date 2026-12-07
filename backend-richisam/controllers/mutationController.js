@@ -1,3 +1,4 @@
+const { boundOutletId } = require('../middlewares/authMiddleware');
 const { z } = require('zod');
 const MutationService = require('../services/mutationService');
 const pool = require('../config/db'); // Needed for opening balance if we put it here
@@ -59,7 +60,7 @@ exports.updateMutation = async (req, res) => {
     if (masuk === undefined || sak === undefined) {
       return res.status(400).json({ success: false, message: 'masuk dan sak diperlukan' });
     }
-    await MutationService.updateMutation(parseInt(id), masuk, sak, req.user?.id);
+    await MutationService.updateMutation(parseInt(id), masuk, sak, req.user?.id, boundOutletId(req.user));
     res.json({ success: true, message: 'Mutasi berhasil diupdate' });
   } catch (e) {
     res.status(400).json({ success: false, message: e.message });

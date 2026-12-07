@@ -1,3 +1,4 @@
+const { boundOutletId } = require('../middlewares/authMiddleware');
 const ShiftService = require('../services/shiftService');
 const pool = require('../config/db');
 
@@ -63,8 +64,10 @@ exports.closeShift = async (req, res) => {
   try {
     let { outlet_id, tanggal, shift, notes } = req.body;
 
-    if (req.user.role === 'STAF_CABANG') {
-      outlet_id = req.user.outlet_id;
+    // Staf Outlet hanya menutup shift cabangnya, Staf CK hanya menutup shift Gudang Pusat.
+    const lokasiTugas = boundOutletId(req.user);
+    if (lokasiTugas !== null) {
+      outlet_id = lokasiTugas;
     }
 
     if (!outlet_id || !tanggal || !shift) {
@@ -110,7 +113,10 @@ exports.closeShift = async (req, res) => {
 exports.unlockShift = async (req, res) => {
   try {
     const { id } = req.params;
-    const { reason } = req.body;
+    const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : '';
+    if (!reason) {
+      return res.status(400).json({ success: false, message: 'Wajib mengisi alasan pembukaan kunci shift.' });
+    }
 
     const ipAddress = req.ip || req.headers['x-forwarded-for'] || null;
 
@@ -125,7 +131,7 @@ exports.unlockShift = async (req, res) => {
       userId: req.user.id,
       userRole: req.user.role,
       userName,
-      reason: reason || 'Koreksi administratif',
+      reason,
       ipAddress
     });
 

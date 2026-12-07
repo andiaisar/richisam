@@ -14,7 +14,9 @@ const transferSchema = z.object({
 });
 
 const rejectSchema = z.object({
-  rejection_reason: z.string().optional().default('Ditolak oleh Admin')
+  rejection_reason: z.string({ error: 'Alasan penolakan transfer wajib diisi' })
+    .trim()
+    .min(1, 'Alasan penolakan transfer wajib diisi')
 });
 
 exports.createTransfer = async (req, res) => {
@@ -116,8 +118,11 @@ exports.rejectTransfer = async (req, res) => {
       return res.status(403).json({ success: false, message: 'Akses ditolak: Hanya Admin Pusat yang dapat menolak transfer' });
     }
 
-    const parsed = rejectSchema.safeParse(req.body);
-    const reason = parsed.success && parsed.data.rejection_reason ? parsed.data.rejection_reason : 'Ditolak oleh Admin';
+    const parsed = rejectSchema.safeParse(req.body || {});
+    if (!parsed.success) {
+      return res.status(400).json({ success: false, message: parsed.error.issues?.[0]?.message || 'Alasan penolakan transfer wajib diisi' });
+    }
+    const reason = parsed.data.rejection_reason;
 
     const result = await TransferService.rejectTransfer(kode_transfer, req.user, reason);
     AuditService.logAction({

@@ -1,4 +1,5 @@
 const jwt = require('jsonwebtoken');
+const { getJwtSecret } = require('../utils/jwtSecret');
 const pool = require('../config/db');
 
 const authenticate = async (req, res, next) => {
@@ -7,9 +8,10 @@ const authenticate = async (req, res, next) => {
 
   if (!token) return res.status(401).json({ success: false, message: 'Token tidak ditemukan. Harap login terlebih dahulu.' });
 
+  const secret = getJwtSecret();
   let decoded;
   try {
-    decoded = jwt.verify(token, process.env.JWT_SECRET || 'secret123');
+    decoded = jwt.verify(token, secret);
   } catch (err) {
     return res.status(401).json({ success: false, message: 'Token tidak valid atau sudah kadaluarsa' });
   }

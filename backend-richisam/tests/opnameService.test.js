@@ -1,4 +1,5 @@
 const OpnameService = require('../services/opnameService');
+const MutationService = require('../services/mutationService');
 const pool = require('../config/db');
 
 jest.mock('../config/db', () => {
@@ -17,6 +18,7 @@ describe('OpnameService', () => {
 
   beforeEach(() => {
     client = pool.connect();
+    client.query.mockReset();
     jest.clearAllMocks();
   });
 
@@ -61,22 +63,22 @@ describe('OpnameService', () => {
       ).rejects.toThrow('Opname FINAL tidak bisa diedit');
     });
 
-    it('Harus mengubah stok jika apply_adjustment = true', async () => {
+    it('Harus mencatat penyesuaian sebagai mutasi jika apply_adjustment = true', async () => {
+      const catat = jest.spyOn(MutationService, 'recordOpnameAdjustment').mockResolvedValue();
       client.query
         .mockResolvedValueOnce({}) // BEGIN
         .mockResolvedValueOnce({ rows: [{ outlet_id: 1, status: 'DRAFT' }] }) // opname
         .mockResolvedValueOnce({ rows: [{ product_id: 1, qty_fisik: 20, selisih: -5, alasan: 'X' }] }) // items
         .mockResolvedValueOnce({ rows: [] }) // asset items
-        .mockResolvedValueOnce({}) // update stocks
-        .mockResolvedValueOnce({}) // update status
-        .mockResolvedValueOnce({}); // COMMIT
+        .mockResolvedValue({ rows: [] }); // harga_snapshot, status FINAL, COMMIT
 
       await OpnameService.finalizeOpname(1, true, 1);
-      
+
+      expect(catat).toHaveBeenCalledWith(client, { outlet_id: 1, product_id: 1, qty_fisik: 20, user_id: 1 });
+      // Saldo tidak lagi ditimpa langsung tanpa jejak mutasi
       const updateStockCall = client.query.mock.calls.find(c => c[0].includes('UPDATE stocks SET qty_current'));
-      expect(updateStockCall).toBeDefined();
-      // qty_fisik
-      expect(updateStockCall[1][0]).toBe(20);
+      expect(updateStockCall).toBeUndefined();
+      catat.mockRestore();
     });
 
     it('TIDAK mengubah stok jika apply_adjustment = false', async () => {

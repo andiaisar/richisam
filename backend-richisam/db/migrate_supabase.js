@@ -4,15 +4,12 @@ const { Pool } = require('pg');
 require('dotenv').config({ path: path.join(__dirname, '../.env') });
 
 async function runMigrateSupabase() {
-  const urlsToTry = [
-    process.env.DATABASE_URL,
-    // Direct connection fallback
-    'postgresql://postgres:RichiSam2026!@db.nbpfbprkscgltdzfrcre.supabase.co:5432/postgres',
-    // Session pooler fallback
-    'postgresql://postgres.nbpfbprkscgltdzfrcre:RichiSam2026!@aws-0-ap-southeast-2.pooler.supabase.com:5432/postgres',
-    // URL-encoded exclamation mark fallback
-    'postgresql://postgres.nbpfbprkscgltdzfrcre:RichiSam2026%21@aws-0-ap-southeast-2.pooler.supabase.com:6543/postgres'
-  ];
+  // Hanya membaca DATABASE_URL dari .env. Jangan menulis string koneksi berisi kata sandi di kode.
+  if (!process.env.DATABASE_URL) {
+    console.error('❌ DATABASE_URL belum diatur di backend-richisam/.env');
+    process.exit(1);
+  }
+  const urlsToTry = [process.env.DATABASE_URL];
 
   let pool = null;
   let client = null;

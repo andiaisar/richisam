@@ -420,7 +420,8 @@ const Mutasi = () => {
                   .map((item, idx) => {
                   const k = calculateK(item);
                   const isNegativeK = k < 0 || item.sak < 0;
-                  const isBelowPar = item.par_stock > 0 && item.sak < item.par_stock;
+                  // Sama dengan aturan server: menipis bila stok mencapai atau di bawah batas (batas 0 = belum diatur)
+                  const isBelowPar = item.par_stock > 0 && item.sak <= item.par_stock;
 
                   return (
                     <tr 

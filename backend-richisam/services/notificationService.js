@@ -58,7 +58,8 @@ class NotificationService {
       if (res && res.rows && res.rows.length > 0) {
         const { qty_current, min_qty, product_name, outlet_name } = res.rows[0];
         
-        if (qty_current <= min_qty) {
+        // Batas 0 berarti par stock belum diatur untuk bahan ini, sehingga tidak memicu peringatan.
+        if (Number(min_qty) > 0 && Number(qty_current) <= Number(min_qty)) {
           const pesan = `Stok ${product_name} di ${outlet_name} tersisa ${qty_current} (batas aman ${min_qty})`;
           
           await client.query(
@@ -114,7 +115,8 @@ class NotificationService {
     try {
       const pusatId = await this.getPusatOutletId();
 
-      // 1. Bersihkan notifikasi PAR_STOCK belum dibaca yang stok aktualnya kini sudah aman (> min_qty)
+      // Catatan: batas par stock 0 berarti belum diatur, sehingga tidak dianggap kritis.
+      // 1. Bersihkan notifikasi PAR_STOCK belum dibaca yang stok aktualnya kini sudah aman (> min_qty) atau batasnya belum diatur
       await pool.query(`
         DELETE FROM notifications n
         USING stocks s
@@ -123,7 +125,7 @@ class NotificationService {
         WHERE n.tipe = 'PAR_STOCK'
           AND n.is_read = false
           AND n.product_id = s.product_id
-          AND s.qty_current > ps.min_qty
+          AND (s.qty_current > ps.min_qty OR ps.min_qty <= 0)
           AND (n.outlet_id = s.outlet_id OR n.pesan LIKE '% di ' || o.nama || ' tersisa %')
       `);
 
@@ -151,6 +153,7 @@ class NotificationService {
           AND n.tipe = 'PAR_STOCK'
           AND n.is_read = false
           AND n.pesan LIKE '% di ' || o.nama || ' tersisa %'
+          AND ps.min_qty > 0
           AND s.qty_current <= ps.min_qty
           AND n.pesan <> ('Stok ' || p.nama || ' di ' || o.nama || ' tersisa ' || s.qty_current || ' (batas aman ' || ps.min_qty || ')')
       `);
@@ -167,7 +170,8 @@ class NotificationService {
         JOIN par_stocks ps ON s.product_id = ps.product_id AND s.outlet_id = ps.outlet_id
         JOIN products p ON s.product_id = p.id
         JOIN outlets o ON s.outlet_id = o.id
-        WHERE s.qty_current <= ps.min_qty
+        WHERE ps.min_qty > 0
+          AND s.qty_current <= ps.min_qty
           AND NOT EXISTS (
             SELECT 1 FROM notifications n
             WHERE n.outlet_id = s.outlet_id
@@ -192,7 +196,8 @@ class NotificationService {
           JOIN par_stocks ps ON s.product_id = ps.product_id AND s.outlet_id = ps.outlet_id
           JOIN products p ON s.product_id = p.id
           JOIN outlets o ON s.outlet_id = o.id
-          WHERE s.qty_current <= ps.min_qty
+          WHERE ps.min_qty > 0
+            AND s.qty_current <= ps.min_qty
             AND s.outlet_id <> $1::integer
             AND NOT EXISTS (
               SELECT 1 FROM notifications n

@@ -79,7 +79,7 @@ class ReportService {
       SELECT COUNT(*) FROM stocks s
       JOIN par_stocks ps ON s.product_id = ps.product_id AND s.outlet_id = ps.outlet_id
       JOIN products p ON s.product_id = p.id
-      WHERE s.qty_current <= ps.min_qty AND p.is_active = true ${parCond}
+      WHERE ps.min_qty > 0 AND s.qty_current <= ps.min_qty AND p.is_active = true ${parCond}
     `);
 
     let defCond = outlet_id ? `AND outlet_id = ${parseInt(outlet_id)}` : '';
@@ -192,7 +192,7 @@ class ReportService {
           FROM stocks s
           JOIN par_stocks ps ON s.product_id = ps.product_id AND s.outlet_id = ps.outlet_id
           JOIN products p ON s.product_id = p.id
-          WHERE s.outlet_id = o.id AND s.qty_current <= ps.min_qty AND p.is_active = true
+          WHERE s.outlet_id = o.id AND ps.min_qty > 0 AND s.qty_current <= ps.min_qty AND p.is_active = true
         ), 0) as stok_kritis,
         COALESCE((
           SELECT SUM(m.masuk)

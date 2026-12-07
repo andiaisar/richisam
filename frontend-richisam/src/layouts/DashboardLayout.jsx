@@ -25,7 +25,7 @@ const MENUS = {
         { to: '/opname', label: 'Stok Opname', icon: ClipboardCheck },
         { to: '/defect', label: 'Laporan Defect', icon: PackageX },
         { to: '/shift-closing', label: 'Tutup Shift', icon: Lock },
-        { to: '/analytics', label: 'Analitik & Prediksi', icon: LineChart },
+        // Analitik & Prediksi (ABC/WMA) khusus Owner sesuai rancangan sistem
       ],
     },
   ],
@@ -52,7 +52,7 @@ const MENUS = {
         { to: '/defect', label: 'Defect & Retur', icon: PackageX },
         { to: '/shift-closing', label: 'Tutup Shift', icon: Lock },
         { to: '/laporan', label: 'Rekap & Laporan', icon: FileBarChart },
-        { to: '/analytics', label: 'Analitik & Prediksi', icon: LineChart },
+        // Analitik & Prediksi (ABC/WMA) khusus Owner sesuai rancangan sistem
         { to: '/audit-trail', label: 'Log Aktivitas (Audit)', icon: ShieldAlert },
       ],
     },
@@ -104,7 +104,7 @@ const MENUS = {
         { to: '/defect', label: 'Defect & Retur', icon: PackageX },
         { to: '/shift-closing', label: 'Tutup Shift CK', icon: Lock },
         { to: '/laporan', label: 'Laporan Stok CK', icon: FileBarChart },
-        { to: '/analytics', label: 'Analitik & Prediksi CK', icon: LineChart },
+        // Analitik & Prediksi (ABC/WMA) khusus Owner sesuai rancangan sistem
       ],
     },
   ],

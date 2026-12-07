@@ -104,3 +104,47 @@ describe('Alasan wajib pada tindakan Admin Pusat', () => {
     expect(update[1]).toEqual(['DITOLAK', 8, adminPusat.id]);
   });
 });
+
+describe('Wewenang khusus Admin Pusat pada kelola pengguna', () => {
+  const UserService = require('../services/userService');
+  const userController = require('../controllers/userController');
+  const owner = { id: 2, role: 'OWNER', outlet_id: null };
+
+  afterEach(() => jest.restoreAllMocks());
+
+  test('Owner tidak dapat membuat akun Admin Pusat', async () => {
+    jest.spyOn(UserService, 'getUserByUsername').mockResolvedValue(null);
+    const create = jest.spyOn(UserService, 'createUser').mockResolvedValue({ id: 99 });
+    const res = mockRes();
+    await userController.createUser({ user: owner, body: { nama: 'Admin Baru', username: 'adminbaru', password: 'rahasia123', role: 'ADMIN_PUSAT' } }, res);
+    expect(res.status).toHaveBeenCalledWith(403);
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  test('Owner tidak dapat mengubah peran akunnya sendiri', async () => {
+    jest.spyOn(UserService, 'getUserById').mockResolvedValue({ id: 2, role: 'OWNER' });
+    const update = jest.spyOn(UserService, 'updateUser').mockResolvedValue({});
+    const res = mockRes();
+    await userController.updateUser({ user: owner, params: { id: '2' }, body: { nama: 'Owner', role: 'ADMIN_PUSAT' } }, res);
+    expect(res.status).toHaveBeenCalledWith(403);
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  test('Owner tidak dapat me-reset password akun Admin Pusat', async () => {
+    jest.spyOn(UserService, 'getUserById').mockResolvedValue({ id: 1, role: 'ADMIN_PUSAT' });
+    const reset = jest.spyOn(UserService, 'resetPassword').mockResolvedValue({});
+    const res = mockRes();
+    await userController.resetPassword({ user: owner, params: { id: '1' }, body: { password: 'rahasia123' } }, res);
+    expect(res.status).toHaveBeenCalledWith(403);
+    expect(reset).not.toHaveBeenCalled();
+  });
+
+  test('Admin Pusat tetap dapat membuat akun Admin Pusat', async () => {
+    jest.spyOn(UserService, 'getUserByUsername').mockResolvedValue(null);
+    const create = jest.spyOn(UserService, 'createUser').mockResolvedValue({ id: 99 });
+    const res = mockRes();
+    await userController.createUser({ user: adminPusat, body: { nama: 'Admin Baru', username: 'adminbaru', password: 'rahasia123', role: 'ADMIN_PUSAT' } }, res);
+    expect(create).toHaveBeenCalled();
+    expect(res.status).toHaveBeenCalledWith(201);
+  });
+});

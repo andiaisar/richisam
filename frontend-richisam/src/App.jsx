@@ -113,7 +113,7 @@ const App = () => {
             <Route path="opname" element={<Opname />} />
             <Route path="par-stock" element={<RoleRoute roles={[...ADMIN_ROLES, 'ADMIN_GUDANG']}><ParStock /></RoleRoute>} />
             <Route path="laporan" element={<Laporan />} />
-            <Route path="analytics" element={<Analytics />} />
+            <Route path="analytics" element={<RoleRoute roles={['OWNER']}><Analytics /></RoleRoute>} />
             <Route path="kadaluarsa" element={<Kadaluarsa />} />
             <Route path="shift-closing" element={<ShiftClosing />} />
             <Route path="audit-trail" element={<RoleRoute roles={ADMIN_ROLES}><AuditTrail /></RoleRoute>} />

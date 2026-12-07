@@ -28,6 +28,13 @@ const updateUserSchema = z.object({
   path: ['outlet_id']
 });
 
+// Hanya Admin Pusat yang boleh membuat atau mengelola akun berperan Admin Pusat. Aturan ini mencegah
+// Owner mengangkat dirinya atau akun lain menjadi Admin Pusat (atau me-reset password Admin Pusat)
+// untuk menyetujui transfer dan laporan defect yang menjadi wewenang khusus Admin Pusat.
+const PESAN_KHUSUS_ADMIN_PUSAT = 'Hanya Admin Pusat yang dapat membuat atau mengelola akun Admin Pusat';
+const melanggarWewenangAdminPusat = (actor, ...roles) =>
+  actor?.role !== 'ADMIN_PUSAT' && roles.includes('ADMIN_PUSAT');
+
 // ID pada URL harus bilangan bulat positif; selain itu ditolak (400) alih-alih error database (500)
 const parseUserId = (raw) => (/^\d+$/.test(String(raw)) && Number(raw) > 0 ? Number(raw) : null);
 
@@ -52,6 +59,9 @@ exports.createUser = async (req, res) => {
 
     if (!parsed.data.password) {
       return res.status(400).json({ success: false, message: 'Password wajib diisi untuk pengguna baru' });
+    }
+    if (melanggarWewenangAdminPusat(req.user, parsed.data.role)) {
+      return res.status(403).json({ success: false, message: PESAN_KHUSUS_ADMIN_PUSAT });
     }
 
     const exists = await UserService.getUserByUsername(parsed.data.username);
@@ -82,6 +92,13 @@ exports.updateUser = async (req, res) => {
     const targetUser = await UserService.getUserById(id);
     if (!targetUser) return res.status(404).json({ success: false, message: 'Pengguna tidak ditemukan' });
 
+    if (req.user.id === id && parsed.data.role !== targetUser.role) {
+      return res.status(403).json({ success: false, message: 'Anda tidak dapat mengubah peran akun sendiri' });
+    }
+    if (melanggarWewenangAdminPusat(req.user, targetUser.role, parsed.data.role)) {
+      return res.status(403).json({ success: false, message: PESAN_KHUSUS_ADMIN_PUSAT });
+    }
+
     const user = await UserService.updateUser(id, parsed.data);
     res.json({ success: true, message: 'Pengguna berhasil diperbarui', data: user });
   } catch (err) {
@@ -107,6 +124,9 @@ exports.updateStatus = async (req, res) => {
 
     const targetUser = await UserService.getUserById(id);
     if (!targetUser) return res.status(404).json({ success: false, message: 'Pengguna tidak ditemukan' });
+    if (melanggarWewenangAdminPusat(req.user, targetUser.role)) {
+      return res.status(403).json({ success: false, message: PESAN_KHUSUS_ADMIN_PUSAT });
+    }
 
     const user = await UserService.updateStatus(id, is_active);
     res.json({ success: true, message: 'Status pengguna berhasil diperbarui', data: user });
@@ -130,6 +150,9 @@ exports.resetPassword = async (req, res) => {
 
     const targetUser = await UserService.getUserById(id);
     if (!targetUser) return res.status(404).json({ success: false, message: 'Pengguna tidak ditemukan' });
+    if (melanggarWewenangAdminPusat(req.user, targetUser.role)) {
+      return res.status(403).json({ success: false, message: PESAN_KHUSUS_ADMIN_PUSAT });
+    }
 
     const password_hash = await bcrypt.hash(parsed.data.password, 10);
     await UserService.resetPassword(id, password_hash);
@@ -154,6 +177,9 @@ exports.deleteUser = async (req, res) => {
     const targetUser = await UserService.getUserById(id);
     if (!targetUser) {
       return res.status(404).json({ success: false, message: 'Pengguna tidak ditemukan' });
+    }
+    if (melanggarWewenangAdminPusat(req.user, targetUser.role)) {
+      return res.status(403).json({ success: false, message: PESAN_KHUSUS_ADMIN_PUSAT });
     }
 
     // User yang sudah memiliki riwayat transaksi tidak dihapus fisik agar jejak transaksinya tetap utuh

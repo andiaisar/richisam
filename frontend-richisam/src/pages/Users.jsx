@@ -420,7 +420,7 @@ const Users = () => {
               )}
               <div>
                 <label className="block text-sm font-medium text-ink mb-1">Peran (Role)</label>
-                <select value={formData.role} onChange={e => {
+                <select value={formData.role} disabled={Boolean(selectedUser) && selectedUser.id === user?.id} title={Boolean(selectedUser) && selectedUser.id === user?.id ? 'Peran akun sendiri tidak dapat diubah' : undefined} onChange={e => {
                   const newRole = e.target.value;
                   let nextOutletId = formData.outlet_id;
                   if (newRole === 'ADMIN_GUDANG') {
@@ -433,7 +433,10 @@ const Users = () => {
                 }} className="w-full px-4 py-2 bg-white border border-line rounded-lg text-sm focus:outline-none focus:border-richisam-orange">
                   <option value="STAF_CABANG">Staf Outlet (Cabang)</option>
                   <option value="ADMIN_GUDANG">Admin Gudang (Central Kitchen)</option>
-                  <option value="ADMIN_PUSAT">Admin Pusat</option>
+                  {/* Hanya Admin Pusat yang boleh membuat atau menetapkan peran Admin Pusat */}
+                  {(user?.role === 'ADMIN_PUSAT' || formData.role === 'ADMIN_PUSAT') && (
+                    <option value="ADMIN_PUSAT" disabled={user?.role !== 'ADMIN_PUSAT'}>Admin Pusat</option>
+                  )}
                   <option value="OWNER">Owner</option>
                 </select>
               </div>

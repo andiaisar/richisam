@@ -1,10 +1,12 @@
 const express = require('express');
 const router = express.Router();
 const analyticsController = require('../controllers/analyticsController');
-const { verifyToken } = require('../middlewares/authMiddleware');
+const { verifyToken, authorize } = require('../middlewares/authMiddleware');
 
-router.get('/abc-analysis', verifyToken, analyticsController.getABCAnalysis);
-router.get('/forecast', verifyToken, analyticsController.getDemandForecast);
+// Klasifikasi ABC dan prediksi WMA adalah fitur pendukung keputusan khusus Owner.
+router.get('/abc-analysis', verifyToken, authorize('OWNER'), analyticsController.getABCAnalysis);
+router.get('/forecast', verifyToken, authorize('OWNER'), analyticsController.getDemandForecast);
+// Grafik tren pemakaian tetap terbuka karena ditampilkan di dashboard semua peran.
 router.get('/visual-charts', verifyToken, analyticsController.getVisualCharts);
 
 module.exports = router;

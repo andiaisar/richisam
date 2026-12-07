@@ -135,7 +135,7 @@ class RequestService {
       // DIPROSES → DIPROSES diizinkan untuk menyimpan alokasi qty; tiket SELESAI bersifat final
       // (mencegah barang yang sama dipotong dari CK / ditambahkan ke cabang dua kali).
       const ALLOWED_TRANSITIONS = {
-        DIAJUKAN: ['DIPROSES', 'DIKIRIM'],
+        DIAJUKAN: ['DIPROSES'],
         DIPROSES: ['DIPROSES', 'DIKIRIM'],
         DIKIRIM: ['SELESAI'],
         SELESAI: []
@@ -145,6 +145,9 @@ class RequestService {
           throw new Error('Tiket sudah SELESAI (final) dan tidak dapat diubah lagi. Gunakan tiket susulan bila ada kekurangan barang.');
         }
         if (newStatus === 'SELESAI') throw new Error('Tiket belum dikirim oleh Central Kitchen');
+        if (tiket.status === 'DIAJUKAN' && newStatus === 'DIKIRIM') {
+          throw new Error('Tiket harus diproses (DIPROSES) terlebih dahulu sebelum dikirim.');
+        }
         throw new Error(`Perubahan status dari ${tiket.status} ke ${newStatus} tidak diizinkan.`);
       }
 
@@ -158,6 +161,24 @@ class RequestService {
       if (newStatus === 'DIPROSES' || newStatus === 'DIKIRIM') {
         if (!isCK) {
           throw new Error('Hanya Staf Central Kitchen (CK) yang dapat memproses dan mengirim tiket permintaan.');
+        }
+
+        if (Array.isArray(itemsPayload) && itemsPayload.length > 0) {
+          const ticketItemsRes = await client.query(
+            `SELECT rti.id, rti.product_id, rti.qty_diminta, p.nama
+             FROM restock_ticket_items rti JOIN products p ON p.id = rti.product_id
+             WHERE rti.ticket_id = $1`,
+            [id]
+          );
+          for (const itm of itemsPayload) {
+            if (itm.qty_dikirim === undefined || itm.qty_dikirim === null) continue;
+            const target = ticketItemsRes.rows.find(r => Number(r.id) === Number(itm.id) || Number(r.product_id) === Number(itm.product_id));
+            if (!target) throw new Error('Barang yang dikirim tidak terdapat pada tiket ini.');
+            const qtyKirimBaru = parseInt(itm.qty_dikirim, 10) || 0;
+            if (qtyKirimBaru > Number(target.qty_diminta)) {
+              throw new Error(`Jumlah kirim "${target.nama}" (${qtyKirimBaru}) melebihi jumlah yang diminta cabang (${target.qty_diminta}).`);
+            }
+          }
         }
 
         // Potong stok Central Kitchen (outlet_id = 1) saat status diubah menjadi DIKIRIM
@@ -184,6 +205,9 @@ class RequestService {
             const itmMatch = itemsPayload && itemsPayload.find(p => Number(p.id) === Number(item.id) || Number(p.product_id) === Number(item.product_id));
             const qty = parseInt(itmMatch?.qty_dikirim !== undefined ? itmMatch.qty_dikirim : (qty_approved || item.qty_dikirim || item.qty_diminta), 10) || 0;
             if (qty <= 0) continue;
+            if (qty > Number(item.qty_diminta)) {
+              throw new Error(`Jumlah kirim (${qty}) melebihi jumlah yang diminta cabang (${item.qty_diminta}).`);
+            }
 
             const prevMut = await client.query(
               `SELECT sak FROM stock_mutations
@@ -255,8 +279,15 @@ class RequestService {
 
           const itemCatatan = itmMatch?.catatan !== undefined ? itmMatch.catatan : item.catatan;
 
+          if (qtyDiterima > qtyKirim) {
+            throw new Error(`Jumlah diterima (${qtyDiterima}) tidak boleh melebihi jumlah yang dikirim Central Kitchen (${qtyKirim}).`);
+          }
           if (qtyDiterima < qtyKirim) {
             hasDiscrepancy = true;
+            const catatanSelisih = (itemCatatan || rootCatatan || '').toString().trim();
+            if (!catatanSelisih) {
+              throw new Error('Catatan selisih wajib diisi untuk barang yang diterima kurang dari jumlah yang dikirim.');
+            }
           }
 
           // Update restock_ticket_items jika ada payload checklist atau catatan

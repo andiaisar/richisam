@@ -299,7 +299,7 @@ describe('Pengujian Menyeluruh Seluruh Fitur & Keamanan RichiStock', () => {
     it.each([['ADMIN_PUSAT'], ['OWNER']])('Menolak proses/kirim tiket oleh %s (hanya Staf CK)', async (role) => {
       client.query
         .mockResolvedValueOnce({}) // BEGIN
-        .mockResolvedValueOnce({ rows: [{ id: 19, kode_tiket: 'REQ-19', outlet_id: 2, status: 'DIAJUKAN' }] }); // SELECT ticket
+        .mockResolvedValueOnce({ rows: [{ id: 19, kode_tiket: 'REQ-19', outlet_id: 2, status: 'DIPROSES' }] }); // SELECT ticket (sudah diproses, hendak dikirim)
 
       await expect(
         RequestService.updateStatus(19, 'DIKIRIM', undefined, { id: 1, role, outlet_id: 1 })

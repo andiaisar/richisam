@@ -101,8 +101,9 @@ class DefectService {
       }
 
       const resUpdate = await client.query(
-        'UPDATE defect_reports SET status = $1, updated_at = CURRENT_TIMESTAMP WHERE id = $2 RETURNING *',
-        [newStatus, id]
+        // approved_by mencatat Admin Pusat yang meninjau laporan (menyetujui maupun menolak)
+        'UPDATE defect_reports SET status = $1, approved_by = $3, updated_at = CURRENT_TIMESTAMP WHERE id = $2 RETURNING *',
+        [newStatus, id, req_user.id]
       );
 
       // Notifikasi ke cabang terkait peninjauan defect oleh Pusat

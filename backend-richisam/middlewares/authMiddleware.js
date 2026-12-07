@@ -41,7 +41,33 @@ const authorize = (...roles) => (req, res, next) => {
   next();
 };
 
+const CK_OUTLET_ID = 1;
+
+// Lokasi tempat pengguna bertugas: Staf Outlet di cabangnya, Staf CK (ADMIN_GUDANG) di Gudang Pusat.
+// Admin Pusat dan Owner tidak terikat lokasi (null).
+const boundOutletId = (user) => {
+  if (!user) return null;
+  if (user.role === 'STAF_CABANG') return user.outlet_id;
+  if (user.role === 'ADMIN_GUDANG') return Number(user.outlet_id) || CK_OUTLET_ID;
+  return null;
+};
+
 const enforceOutletScope = (req, res, next) => {
+  // Staf CK boleh memantau data seluruh cabang (GET), tetapi pencatatan (mutasi, opname, defect)
+  // hanya untuk Gudang Pusat. Rute tiket permintaan dikecualikan karena CK melayani semua cabang.
+  const isWriteMethod = !['GET', 'HEAD', 'OPTIONS'].includes(req.method);
+  const isRequestRouteForCK = (req.baseUrl && req.baseUrl.includes('requests')) || (req.originalUrl && req.originalUrl.includes('/api/requests'));
+  if (req.user && req.user.role === 'ADMIN_GUDANG' && isWriteMethod && !isRequestRouteForCK) {
+    const outlet_id = boundOutletId(req.user);
+    if (req.body && typeof req.body === 'object') req.body.outlet_id = outlet_id;
+    Object.defineProperty(req, 'query', {
+      value: { ...(req.query || {}), outlet_id },
+      writable: true,
+      configurable: true,
+      enumerable: true
+    });
+  }
+
   if (req.user && req.user.role === 'STAF_CABANG') {
     const outlet_id = req.user.outlet_id;
     const isCK = Number(outlet_id) === 1;
@@ -68,6 +94,7 @@ module.exports = {
   authenticate,
   authorize,
   enforceOutletScope,
+  boundOutletId,
   // Alias lama untuk mencegah crash sementara pada rute lain
   verifyToken: authenticate,
   authorizeRoles: authorize,

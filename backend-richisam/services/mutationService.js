@@ -450,7 +450,7 @@ class MutationService {
     }
   }
   
-  static async updateMutation(id, masuk, sak, userId = null) {
+  static async updateMutation(id, masuk, sak, userId = null, lokasiTugas = null) {
      // Koreksi mutasi (harus shift terbaru yg belum diikuti mutasi lain)
      const client = await pool.connect();
      try {
@@ -459,6 +459,11 @@ class MutationService {
        const mut = await client.query('SELECT *, tanggal::text AS tanggal_str FROM stock_mutations WHERE id = $1 FOR UPDATE', [id]);
        if (mut.rows.length === 0) throw new Error('Mutasi tidak ditemukan');
        const m = mut.rows[0];
+
+       // Staf hanya boleh mengoreksi mutasi di lokasi tempatnya bertugas
+       if (lokasiTugas !== null && lokasiTugas !== undefined && Number(m.outlet_id) !== Number(lokasiTugas)) {
+         throw new Error('Akses ditolak: Anda tidak dapat mengubah mutasi cabang lain');
+       }
 
        // Cek Kunci Shift
        // Gunakan representasi teks dari DB: `Date#toISOString()` menggeser tanggal ke hari sebelumnya pada server WITA (UTC+8)

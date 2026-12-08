@@ -4,6 +4,7 @@ import { LineChart, Search, Box, TrendingUp, AlertTriangle, ChevronRight, Activi
 import useAuthStore from '../store/useAuthStore';
 import toast from 'react-hot-toast';
 import VisualChartsSection from '../components/VisualChartsSection';
+import SearchableProductSelect from '../components/SearchableProductSelect';
 
 const Analytics = () => {
   const { user } = useAuthStore();
@@ -271,19 +272,15 @@ const Analytics = () => {
 
       {activeTab === 'forecast' && (
         <div className="space-y-6">
-          <div className="bg-white border border-line rounded-2xl p-5 flex flex-col sm:flex-row gap-4 items-end shadow-sm">
+          <div className="relative z-20 bg-white border border-line rounded-2xl p-5 flex flex-col sm:flex-row gap-4 items-end shadow-sm">
             <div className="flex-1 w-full">
               <label className="block text-sm font-bold text-ink mb-2">Pilih Barang untuk Diprediksi</label>
-              <select
+              <SearchableProductSelect
+                products={products}
                 value={selectedProduct}
-                onChange={(e) => setSelectedProduct(e.target.value)}
-                className="w-full bg-cream/30 border border-line text-ink text-sm rounded-xl focus:ring-richisam-orange focus:border-richisam-orange block p-3 font-semibold"
-              >
-                <option value="">-- Pilih Barang --</option>
-                {products.map(p => (
-                  <option key={p.id} value={p.id}>{p.nama} ({p.kode})</option>
-                ))}
-              </select>
+                onChange={(productId) => setSelectedProduct(productId)}
+                placeholder="Cari nama, kode, atau kategori barang (contoh: Ayam, Teh, PRD-004)..."
+              />
             </div>
           </div>
 

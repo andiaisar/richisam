@@ -208,7 +208,7 @@ const SearchableProductSelect = ({
 
       {/* Dropdown Hasil Pencarian */}
       {isOpen && (
-        <div className="search-select-dropdown absolute z-[100] left-0 min-w-[320px] sm:min-w-[380px] mt-1 bg-[#1C1714] border border-[#2D241E] rounded-2xl shadow-2xl overflow-hidden backdrop-blur-md animate-fade-in">
+        <div className="search-select-dropdown absolute z-[100] left-0 w-full min-w-[320px] sm:min-w-[380px] mt-1 bg-[#1C1714] border border-[#2D241E] rounded-2xl shadow-2xl overflow-hidden backdrop-blur-md animate-fade-in">
           {/* Header info pencarian */}
           <div className="search-select-header flex items-center justify-between px-3.5 py-2 bg-[#140F0D] border-b border-[#241C18] text-[11px] text-muted">
             <span>

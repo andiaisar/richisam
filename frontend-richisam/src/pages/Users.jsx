@@ -168,7 +168,8 @@ const Users = () => {
     setSubmitting(true);
     try {
       const res = await axiosClient.delete(`/users/${userToDelete.id}`);
-      toast.success(res?.data?.message || 'Pengguna berhasil dihapus');
+      // axiosClient sudah membuka response.data; pesan backend membedakan "dihapus" vs "dinonaktifkan"
+      toast.success(res?.message || 'Pengguna berhasil dihapus');
       setIsDeleteModalOpen(false);
       setUserToDelete(null);
       fetchUsers();
@@ -419,7 +420,7 @@ const Users = () => {
               )}
               <div>
                 <label className="block text-sm font-medium text-ink mb-1">Peran (Role)</label>
-                <select value={formData.role} onChange={e => {
+                <select value={formData.role} disabled={Boolean(selectedUser) && selectedUser.id === user?.id} title={Boolean(selectedUser) && selectedUser.id === user?.id ? 'Peran akun sendiri tidak dapat diubah' : undefined} onChange={e => {
                   const newRole = e.target.value;
                   let nextOutletId = formData.outlet_id;
                   if (newRole === 'ADMIN_GUDANG') {
@@ -432,7 +433,10 @@ const Users = () => {
                 }} className="w-full px-4 py-2 bg-white border border-line rounded-lg text-sm focus:outline-none focus:border-richisam-orange">
                   <option value="STAF_CABANG">Staf Outlet (Cabang)</option>
                   <option value="ADMIN_GUDANG">Admin Gudang (Central Kitchen)</option>
-                  <option value="ADMIN_PUSAT">Admin Pusat</option>
+                  {/* Hanya Admin Pusat yang boleh membuat atau menetapkan peran Admin Pusat */}
+                  {(user?.role === 'ADMIN_PUSAT' || formData.role === 'ADMIN_PUSAT') && (
+                    <option value="ADMIN_PUSAT" disabled={user?.role !== 'ADMIN_PUSAT'}>Admin Pusat</option>
+                  )}
                   <option value="OWNER">Owner</option>
                 </select>
               </div>

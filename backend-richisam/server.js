@@ -21,27 +21,45 @@ if (!process.env.VERCEL) {
   initCronJobs();
 }
 
-// 1. CORS Preflight & Headers (Letakkan paling atas agar OPTIONS selalu 200 OK)
+// Di Vercel, setiap permintaan melewati satu proxy. Pengaturan ini membuat pembatas
+// percobaan login membaca alamat IP asli pengguna, bukan alamat proxy.
+if (process.env.VERCEL) {
+  app.set('trust proxy', 1);
+}
+
+// 1. CORS (diletakkan paling atas agar preflight OPTIONS selalu dijawab sebelum autentikasi).
+// Hanya alamat frontend di FRONTEND_URL yang diizinkan (boleh lebih dari satu, dipisah koma).
+// Selama FRONTEND_URL belum diatur, semua origin masih diizinkan agar aplikasi tidak putus.
+const allowedOrigins = (process.env.FRONTEND_URL || '')
+  .split(',')
+  .map((url) => url.trim().replace(/\/$/, ''))
+  .filter(Boolean);
+const isLocalDevOrigin = (origin) => /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin);
+const isOriginAllowed = (origin) =>
+  !origin ||
+  allowedOrigins.length === 0 ||
+  allowedOrigins.includes(origin) ||
+  (!process.env.VERCEL && isLocalDevOrigin(origin));
+
+if (allowedOrigins.length === 0) {
+  console.warn('⚠️ FRONTEND_URL belum diatur: CORS masih mengizinkan semua origin.');
+}
+
 app.use((req, res, next) => {
   console.log(`[REQ] ${req.method} ${req.url}`);
-  res.header('Access-Control-Allow-Origin', req.headers.origin || '*');
-  res.header('Access-Control-Allow-Credentials', 'true');
-  res.header('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, PATCH, OPTIONS');
-  res.header('Access-Control-Allow-Headers', 'Origin, X-Requested-With, Content-Type, Accept, Authorization');
-  if (req.method === 'OPTIONS') {
-    return res.status(200).end();
-  }
   next();
 });
+app.use(cors({
+  origin: (origin, callback) => callback(null, isOriginAllowed(origin)),
+  methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],
+  allowedHeaders: ['Origin', 'X-Requested-With', 'Content-Type', 'Accept', 'Authorization'],
+  optionsSuccessStatus: 200
+}));
 
 app.use(helmet({
   crossOriginResourcePolicy: false
 }));
 app.use(morgan('dev'));
-app.use(cors({
-  origin: true,
-  credentials: true
-}));
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 

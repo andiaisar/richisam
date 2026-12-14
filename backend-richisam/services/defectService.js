@@ -6,7 +6,7 @@ class DefectService {
   static async getDefects(page = 1, limit = 10, outlet_id, status) {
     const offset = (page - 1) * limit;
     let query = `
-      SELECT d.id, d.outlet_id, d.product_id, d.qty, d.deskripsi AS keterangan, d.foto_url, d.status, d.reported_by, d.created_at, d.updated_at, p.nama AS product_name, o.nama AS outlet_name, u.nama AS reporter_name
+      SELECT d.id, d.outlet_id, d.product_id, d.qty, d.action AS tipe, d.deskripsi AS keterangan, d.foto_url, d.status, d.reported_by, d.created_at, d.updated_at, p.nama AS product_name, o.nama AS outlet_name, u.nama AS reporter_name
       FROM defect_reports d
       JOIN products p ON d.product_id = p.id
       JOIN outlets o ON d.outlet_id = o.id
@@ -29,11 +29,12 @@ class DefectService {
     return { data: result.rows, meta: { total, page: parseInt(page), limit: parseInt(limit) } };
   }
 
-  static async reportDefect(outlet_id, product_id, qty, keterangan, foto_url, user_id) {
+  // tipe = jenis laporan (RETUR / BUANG / RUSAK), disimpan pada kolom action
+  static async reportDefect(outlet_id, product_id, qty, keterangan, foto_url, user_id, tipe = 'RETUR') {
     const result = await pool.query(
-      `INSERT INTO defect_reports (outlet_id, product_id, qty, deskripsi, foto_url, reported_by) 
-       VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
-      [outlet_id, product_id, qty, keterangan, foto_url, user_id]
+      `INSERT INTO defect_reports (outlet_id, product_id, qty, deskripsi, foto_url, reported_by, action) 
+       VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
+      [outlet_id, product_id, qty, keterangan, foto_url, user_id, tipe]
     );
 
     // Notifikasi ke PUSAT bahwa ada defect baru yang dilaporkan
@@ -84,12 +85,13 @@ class DefectService {
          if (sak < 0) throw new Error('Stok tidak cukup untuk mengurangi defect');
 
          await client.query(
-           `INSERT INTO stock_mutations (product_id, outlet_id, tanggal, shift, saw, masuk, keluar, sak, created_by, sumber_masuk) 
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'MANUAL')
+           `INSERT INTO stock_mutations (product_id, outlet_id, tanggal, shift, saw, masuk, keluar, sak, created_by, sumber_masuk, harga_snapshot) 
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'MANUAL', (SELECT harga FROM products WHERE id = $1))
             ON CONFLICT (product_id, outlet_id, tanggal, shift)
             DO UPDATE SET
               keluar = stock_mutations.keluar + EXCLUDED.keluar,
-              sak = EXCLUDED.sak`,
+              sak = EXCLUDED.sak,
+              harga_snapshot = COALESCE(stock_mutations.harga_snapshot, EXCLUDED.harga_snapshot)`,
            [defect.product_id, defect.outlet_id, tanggal, shift, saw, 0, defect.qty, sak, req_user.id]
          );
 
@@ -99,8 +101,9 @@ class DefectService {
       }
 
       const resUpdate = await client.query(
-        'UPDATE defect_reports SET status = $1, updated_at = CURRENT_TIMESTAMP WHERE id = $2 RETURNING *',
-        [newStatus, id]
+        // approved_by mencatat Admin Pusat yang meninjau laporan (menyetujui maupun menolak)
+        'UPDATE defect_reports SET status = $1, approved_by = $3, updated_at = CURRENT_TIMESTAMP WHERE id = $2 RETURNING *',
+        [newStatus, id, req_user.id]
       );
 
       // Notifikasi ke cabang terkait peninjauan defect oleh Pusat

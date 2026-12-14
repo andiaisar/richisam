@@ -55,12 +55,13 @@ class TransferService {
           const sakFrom = sawFrom - item.qty;
 
           await client.query(
-            `INSERT INTO stock_mutations (product_id, outlet_id, tanggal, shift, saw, masuk, keluar, sak, created_by, sumber_masuk) 
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'TRANSFER')
+            `INSERT INTO stock_mutations (product_id, outlet_id, tanggal, shift, saw, masuk, keluar, sak, created_by, sumber_masuk, harga_snapshot) 
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'TRANSFER', (SELECT harga FROM products WHERE id = $1))
              ON CONFLICT (product_id, outlet_id, tanggal, shift) 
              DO UPDATE SET 
               keluar = stock_mutations.keluar + EXCLUDED.keluar, 
-              sak = EXCLUDED.sak`,
+              sak = EXCLUDED.sak,
+              harga_snapshot = COALESCE(stock_mutations.harga_snapshot, EXCLUDED.harga_snapshot)`,
             [item.product_id, from_outlet_id, tanggal, shift, sawFrom, 0, item.qty, sakFrom, user_id]
           );
           await client.query('UPDATE stocks SET qty_current = $1 WHERE outlet_id = $2 AND product_id = $3', [sakFrom, from_outlet_id, item.product_id]);
@@ -81,12 +82,13 @@ class TransferService {
           const sakTo = sawTo + item.qty;
 
           await client.query(
-            `INSERT INTO stock_mutations (product_id, outlet_id, tanggal, shift, saw, masuk, keluar, sak, created_by, sumber_masuk) 
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'TRANSFER')
+            `INSERT INTO stock_mutations (product_id, outlet_id, tanggal, shift, saw, masuk, keluar, sak, created_by, sumber_masuk, harga_snapshot) 
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'TRANSFER', (SELECT harga FROM products WHERE id = $1))
              ON CONFLICT (product_id, outlet_id, tanggal, shift) 
              DO UPDATE SET 
               masuk = stock_mutations.masuk + EXCLUDED.masuk, 
-              sak = EXCLUDED.sak`,
+              sak = EXCLUDED.sak,
+              harga_snapshot = COALESCE(stock_mutations.harga_snapshot, EXCLUDED.harga_snapshot)`,
             [item.product_id, to_outlet_id, tanggal, shift, sawTo, item.qty, 0, sakTo, user_id]
           );
           // Pastikan record stok ada
@@ -153,12 +155,13 @@ class TransferService {
         const sakFrom = Math.max(0, sawFrom - item.qty);
 
         await client.query(
-          `INSERT INTO stock_mutations (product_id, outlet_id, tanggal, shift, saw, masuk, keluar, sak, created_by, sumber_masuk) 
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'TRANSFER')
+          `INSERT INTO stock_mutations (product_id, outlet_id, tanggal, shift, saw, masuk, keluar, sak, created_by, sumber_masuk, harga_snapshot) 
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'TRANSFER', (SELECT harga FROM products WHERE id = $1))
            ON CONFLICT (product_id, outlet_id, tanggal, shift) 
            DO UPDATE SET 
             keluar = stock_mutations.keluar + EXCLUDED.keluar, 
-            sak = EXCLUDED.sak`,
+            sak = EXCLUDED.sak,
+            harga_snapshot = COALESCE(stock_mutations.harga_snapshot, EXCLUDED.harga_snapshot)`,
           [item.product_id, item.from_outlet_id, tanggal, shift, sawFrom, 0, item.qty, sakFrom, req_user.id]
         );
         await client.query('UPDATE stocks SET qty_current = $1 WHERE outlet_id = $2 AND product_id = $3', [sakFrom, item.from_outlet_id, item.product_id]);
@@ -178,12 +181,13 @@ class TransferService {
         const sakTo = sawTo + item.qty;
 
         await client.query(
-          `INSERT INTO stock_mutations (product_id, outlet_id, tanggal, shift, saw, masuk, keluar, sak, created_by, sumber_masuk) 
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'TRANSFER')
+          `INSERT INTO stock_mutations (product_id, outlet_id, tanggal, shift, saw, masuk, keluar, sak, created_by, sumber_masuk, harga_snapshot) 
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'TRANSFER', (SELECT harga FROM products WHERE id = $1))
            ON CONFLICT (product_id, outlet_id, tanggal, shift) 
            DO UPDATE SET 
             masuk = stock_mutations.masuk + EXCLUDED.masuk, 
-            sak = EXCLUDED.sak`,
+            sak = EXCLUDED.sak,
+            harga_snapshot = COALESCE(stock_mutations.harga_snapshot, EXCLUDED.harga_snapshot)`,
           [item.product_id, item.to_outlet_id, tanggal, shift, sawTo, item.qty, 0, sakTo, req_user.id]
         );
         const existingToStock = await client.query('SELECT id FROM stocks WHERE outlet_id = $1 AND product_id = $2', [item.to_outlet_id, item.product_id]);

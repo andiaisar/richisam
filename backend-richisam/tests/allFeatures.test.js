@@ -1,4 +1,5 @@
 const jwt = require('jsonwebtoken');
+const { getJwtSecret } = require('../utils/jwtSecret');
 const bcrypt = require('bcrypt');
 const pool = require('../config/db');
 
@@ -94,7 +95,7 @@ describe('Pengujian Menyeluruh Seluruh Fitur & Keamanan RichiStock', () => {
     it('Middleware authenticate memvalidasi JWT dan authorize membatasi role', async () => {
       const token = jwt.sign(
         { id: 5, role: 'STAF_CABANG', outlet_id: 2 },
-        process.env.JWT_SECRET || 'secret123'
+        getJwtSecret()
       );
       const req = { headers: { authorization: `Bearer ${token}` } };
       const res = mockRes();
@@ -114,7 +115,7 @@ describe('Pengujian Menyeluruh Seluruh Fitur & Keamanan RichiStock', () => {
     it('Middleware authenticate menolak token milik akun yang sudah dinonaktifkan', async () => {
       const token = jwt.sign(
         { id: 9, role: 'STAF_CABANG', outlet_id: 2 },
-        process.env.JWT_SECRET || 'secret123'
+        getJwtSecret()
       );
       const req = { headers: { authorization: `Bearer ${token}` } };
       const res = mockRes();
@@ -281,6 +282,50 @@ describe('Pengujian Menyeluruh Seluruh Fitur & Keamanan RichiStock', () => {
       await expect(
         RequestService.updateStatus(16, 'DIPROSES', undefined, { id: 3, role: 'ADMIN_GUDANG', outlet_id: 1 })
       ).rejects.toThrow(/SELESAI/);
+    });
+
+    it('Menolak konfirmasi penerimaan (SELESAI) oleh Staf CK tanpa mengubah stok', async () => {
+      client.query
+        .mockResolvedValueOnce({}) // BEGIN
+        .mockResolvedValueOnce({ rows: [{ id: 17, kode_tiket: 'REQ-17', outlet_id: 2, status: 'DIKIRIM' }] }); // SELECT ticket
+
+      await expect(
+        RequestService.updateStatus(17, 'SELESAI', undefined, { id: 3, role: 'ADMIN_GUDANG', outlet_id: 1 })
+      ).rejects.toThrow(/hanya dapat dilakukan oleh Staf Outlet pemohon/);
+      const stockUpdate = client.query.mock.calls.find(c => typeof c[0] === 'string' && c[0].includes('UPDATE stocks'));
+      expect(stockUpdate).toBeUndefined();
+    });
+
+    it.each([['ADMIN_PUSAT'], ['OWNER']])('Menolak proses/kirim tiket oleh %s (hanya Staf CK)', async (role) => {
+      client.query
+        .mockResolvedValueOnce({}) // BEGIN
+        .mockResolvedValueOnce({ rows: [{ id: 19, kode_tiket: 'REQ-19', outlet_id: 2, status: 'DIPROSES' }] }); // SELECT ticket (sudah diproses, hendak dikirim)
+
+      await expect(
+        RequestService.updateStatus(19, 'DIKIRIM', undefined, { id: 1, role, outlet_id: 1 })
+      ).rejects.toThrow(/Hanya Staf Central Kitchen/);
+      const stockUpdate = client.query.mock.calls.find(c => typeof c[0] === 'string' && c[0].includes('UPDATE stocks'));
+      expect(stockUpdate).toBeUndefined();
+    });
+
+    it.each([['ADMIN_PUSAT'], ['OWNER']])('Menolak konfirmasi penerimaan oleh %s (hanya Staf Outlet pemohon)', async (role) => {
+      client.query
+        .mockResolvedValueOnce({}) // BEGIN
+        .mockResolvedValueOnce({ rows: [{ id: 20, kode_tiket: 'REQ-20', outlet_id: 2, status: 'DIKIRIM' }] }); // SELECT ticket
+
+      await expect(
+        RequestService.updateStatus(20, 'SELESAI', undefined, { id: 1, role, outlet_id: null })
+      ).rejects.toThrow(/hanya dapat dilakukan oleh Staf Outlet pemohon/);
+    });
+
+    it('Menolak konfirmasi penerimaan oleh Staf Outlet dari cabang lain', async () => {
+      client.query
+        .mockResolvedValueOnce({}) // BEGIN
+        .mockResolvedValueOnce({ rows: [{ id: 18, kode_tiket: 'REQ-18', outlet_id: 2, status: 'DIKIRIM' }] }); // SELECT ticket
+
+      await expect(
+        RequestService.updateStatus(18, 'SELESAI', undefined, { id: 5, role: 'STAF_CABANG', outlet_id: 3 })
+      ).rejects.toThrow(/cabang lain/);
     });
   });
 
@@ -475,7 +520,7 @@ describe('Pengujian Menyeluruh Seluruh Fitur & Keamanan RichiStock', () => {
         .mockResolvedValueOnce({}) // notifyOutlet
         .mockResolvedValueOnce({}); // COMMIT
 
-      const sent = await RequestService.updateStatus(15, 'DIKIRIM', 3, { id: 1, role: 'ADMIN_PUSAT' });
+      const sent = await RequestService.updateStatus(15, 'DIKIRIM', 3, { id: 1, role: 'ADMIN_GUDANG', outlet_id: 1 });
       expect(sent.status).toBe('DIKIRIM');
 
       // 2. SELESAI oleh Staf Cabang 2
@@ -715,12 +760,13 @@ describe('Pengujian Menyeluruh Seluruh Fitur & Keamanan RichiStock', () => {
       expect(wsDay18.getCell('M4').value).toEqual({ formula: 'L4*C4', result: 180000 }); // Total Harga Pagi = 10 * 18000
 
       // Cek Sheet STOK OPNAME:
-      // Baris 4 (GULA): sebelumnya dummy 100 & harga 18 -> sekarang sinkron ke stok aktual 15 & harga master 18000
+      // Baris 4 (GULA): tanpa selisih tercatat -> jumlah sinkron ke stok aktual 15,
+      // tetapi HARGA tetap harga_snapshot dokumen FINAL (harga saat opname), tidak ditimpa harga master
       const wsOpn = wb.getWorksheet('STOK OPNAME');
       expect(wsOpn.getCell('C4').value).toBe(15); // SISTEM
       expect(wsOpn.getCell('D4').value).toBe(15); // FISIK
       expect(wsOpn.getCell('E4').value.formula).toBe('D4-C4'); // SELISIH
-      expect(wsOpn.getCell('F4').value).toBe(18000); // HARGA terkalibrasi (bukan 18!)
+      expect(wsOpn.getCell('F4').value).toBe(18); // HARGA = harga_snapshot opname, bukan harga master 18000
       expect(wsOpn.getCell('G4').value.formula).toBe('E4*F4'); // NILAI SELISIH
 
       // Baris 5 (WIFI): punya selisih tercatat (SISTEM=105, FISIK=15, SELISIH=-90, HARGA=300, NILAI SELISIH=-27000)

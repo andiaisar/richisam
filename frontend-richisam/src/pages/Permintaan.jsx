@@ -133,8 +133,10 @@ const Permintaan = () => {
   };
 
   const isCK = user?.role === 'ADMIN_GUDANG';
-  const canManageShipment = user?.role === 'ADMIN_PUSAT' || user?.role === 'ADMIN_GUDANG' || user?.role === 'OWNER';
-  const isOutletStaff = !canManageShipment;
+  // Validasi dua arah: proses & kirim tiket hanya oleh Staf CK; konfirmasi penerimaan hanya oleh Staf Outlet pemohon.
+  // Admin Pusat & Owner hanya memantau (Detail) tiket.
+  const canManageShipment = isCK;
+  const isOutletStaff = user?.role === 'STAF_CABANG';
 
   const openAddModal = () => {
     const branchOutlets = outlets.filter(o => Number(o.id) !== 1);
@@ -380,7 +382,8 @@ const Permintaan = () => {
     setSubmitting(true);
     try {
       const res = await axiosClient.post(`/requests/${selectedTicket.id}/create-backorder`);
-      toast.success(`Tiket pengiriman susulan [${res.data?.data?.kode_tiket}] berhasil dibuat!`);
+      // axiosClient sudah membuka response.data: res.data = tiket susulan baru
+      toast.success(`Tiket pengiriman susulan [${res?.data?.kode_tiket || '-'}] berhasil dibuat!`);
       setIsDetailModalOpen(false);
       fetchTickets();
     } catch (e) {
@@ -390,7 +393,17 @@ const Permintaan = () => {
     }
   };
 
+  // Sisa permintaan yang belum diterima cabang: diminta - diterima (atau - dikirim bila belum ada angka terima).
+  // Sisa > 0 bisa terjadi karena CK mengirim sebagian maupun karena barang diterima kurang.
+  const sisaPermintaan = (it) => (parseInt(it.qty_diminta, 10) || 0)
+    - (parseInt(it.qty_diterima !== null && it.qty_diterima !== undefined ? it.qty_diterima : it.qty_dikirim, 10) || 0);
+  const kodeSusulan = (t) => ((t?.catatan || '').match(/\[Telah dibuat pengiriman susulan: ([^\]]+)\]/) || [])[1] || null;
+
+  // Surat Jalan baru boleh dicetak setelah tiket diproses CK (DIPROSES/DIKIRIM/SELESAI), bukan saat masih DIAJUKAN.
+  const canPrintSuratJalan = (t) => !isOutletStaff && ['DIPROSES', 'DIKIRIM', 'SELESAI'].includes(t?.status);
+
   const handleOpenSuratJalan = (t) => {
+    if (!canPrintSuratJalan(t)) return;
     const rawItems = Array.isArray(t.items) && t.items.length > 0
       ? t.items.map(it => {
           const qtyKirim = it.qty_dikirim !== null && it.qty_dikirim !== undefined ? it.qty_dikirim : (it.qty_disetujui || it.qty_diminta);
@@ -571,18 +584,20 @@ const Permintaan = () => {
                             className={`font-semibold text-xs px-3 py-1.5 rounded-lg transition-all cursor-pointer ${
                               isOutletStaff && t.status === 'DIKIRIM'
                                 ? 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm'
-                                : !isOutletStaff && t.status === 'DIAJUKAN'
+                                : canManageShipment && t.status === 'DIAJUKAN'
                                 ? 'bg-richisam-orange hover:bg-[#d9530a] text-white shadow-sm'
-                                : !isOutletStaff && t.status === 'DIPROSES'
+                                : canManageShipment && t.status === 'DIPROSES'
                                 ? 'bg-blue-600 hover:bg-blue-700 text-white shadow-sm'
                                 : 'text-richisam-orange hover:text-richisam-merah-muda'
                             }`}
                           >
                             {isOutletStaff 
                               ? (t.status === 'DIKIRIM' ? 'Terima Barang' : 'Detail') 
-                              : (t.status === 'DIAJUKAN' ? 'Proses Tiket' : t.status === 'DIPROSES' ? 'Kirim Barang' : 'Detail')}
+                              : canManageShipment
+                              ? (t.status === 'DIAJUKAN' ? 'Proses Tiket' : t.status === 'DIPROSES' ? 'Kirim Barang' : 'Detail')
+                              : 'Detail'}
                           </button>
-                          {!isOutletStaff && (t.status === 'DIKIRIM' || t.status === 'SELESAI' || t.status === 'DIPROSES') && (
+                          {canPrintSuratJalan(t) && (
                             <button 
                               onClick={() => handleOpenSuratJalan(t)}
                               className="p-1.5 text-stone-500 hover:text-white hover:bg-stone-800 rounded-lg transition-all cursor-pointer"
@@ -795,7 +810,7 @@ const Permintaan = () => {
 
       {/* Modal Detail / Process / Backorder Handling */}
       {isDetailModalOpen && selectedTicket && (() => {
-        const canConfirmReceipt = (isOutletStaff || user?.role === 'OWNER' || user?.role === 'ADMIN_PUSAT') && selectedTicket.status === 'DIKIRIM';
+        const canConfirmReceipt = isOutletStaff && selectedTicket.status === 'DIKIRIM';
         const hasReceivingDiscrepancy = detailItems.some(it => {
           const minta = parseInt(it.qty_diminta, 10) || 0;
           const kirim = parseInt(it.qty_dikirim !== null && it.qty_dikirim !== undefined ? it.qty_dikirim : it.qty_diminta, 10) || 0;
@@ -907,10 +922,14 @@ const Permintaan = () => {
                                     <input
                                       type="number"
                                       min="0"
+                                      max={qtyKirim}
                                       value={item.qty_diterima !== undefined ? item.qty_diterima : qtyKirim}
                                       onChange={(e) => {
                                         const next = [...detailItems];
-                                        next[idx].qty_diterima = e.target.value === '' ? '' : parseInt(e.target.value, 10);
+                                        // Jumlah diterima tidak boleh melebihi jumlah yang dikirim Central Kitchen
+                                        next[idx].qty_diterima = e.target.value === ''
+                                          ? ''
+                                          : Math.min(qtyKirim, Math.max(0, parseInt(e.target.value, 10) || 0));
                                         setDetailItems(next);
                                       }}
                                       className={`w-20 px-2 py-1.5 border rounded-lg text-center font-bold text-sm focus:outline-none transition-all ${
@@ -1230,12 +1249,13 @@ const Permintaan = () => {
                                     onChange={e => setUpdateData({...updateData, status: e.target.value})} 
                                     className="w-full px-3 py-2 bg-white border border-line rounded-lg text-sm focus:outline-none focus:border-richisam-orange mb-3 font-medium"
                                   >
-                                    {selectedTicket.status === 'DIAJUKAN' && (
-                                      <option value="DIPROSES">DIPROSES (Sedang Disiapkan / Menunggu Stok di Gudang CK)</option>
+                                    <option value="DIPROSES">DIPROSES (Sedang Disiapkan / Menunggu Stok di Gudang CK)</option>
+                                    {/* Tiket wajib diproses dulu sebelum dikirim: DIAJUKAN → DIPROSES → DIKIRIM */}
+                                    {selectedTicket.status === 'DIPROSES' && (
+                                      <option value="DIKIRIM" disabled={totalKirim === 0}>
+                                        {totalKirim === 0 ? 'DIKIRIM (Terkunci: Semua Barang 0 / Stok Kosong)' : 'DIKIRIM (Kirim ke Cabang & Potong Stok CK)'}
+                                      </option>
                                     )}
-                                    <option value="DIKIRIM" disabled={totalKirim === 0}>
-                                      {totalKirim === 0 ? 'DIKIRIM (Terkunci: Semua Barang 0 / Stok Kosong)' : 'DIKIRIM (Kirim ke Cabang & Potong Stok CK)'}
-                                    </option>
                                   </select>
                                   
                                   {totalKirim === 0 && (
@@ -1280,16 +1300,23 @@ const Permintaan = () => {
                           ✓ Tiket telah diselesaikan. Stok cabang telah bertambah sesuai fisik barang yang diterima.
                         </p>
                         
-                        {/* Tombol Buat Pengiriman Susulan Jika Ada Selisih */}
-                        {selectedTicket.ada_selisih && detailItems.some(it => (parseInt(it.qty_diminta, 10) - (parseInt(it.qty_diterima !== null && it.qty_diterima !== undefined ? it.qty_diterima : it.qty_dikirim, 10) || 0)) > 0) && (
+                        {/* Tiket susulan yang sudah dibuat dari tiket ini */}
+                        {kodeSusulan(selectedTicket) && (
+                          <p className="text-xs text-amber-800 text-center font-semibold">
+                            Tiket susulan sudah dibuat untuk tiket ini: {kodeSusulan(selectedTicket)}
+                          </p>
+                        )}
+
+                        {/* Tombol Buat Pengiriman Susulan bila masih ada sisa permintaan */}
+                        {!kodeSusulan(selectedTicket) && detailItems.some(it => sisaPermintaan(it) > 0) && (
                           <div className="p-4 bg-amber-50 border border-amber-200 rounded-2xl flex flex-col sm:flex-row items-center justify-between gap-3">
                             <div className="text-xs text-amber-900">
                               <strong className="block text-amber-950 font-bold mb-0.5">
                                 {isOutletStaff ? 'Minta Pengiriman Susulan (Backorder)?' : 'Informasi Kekurangan Barang (Susulan)'}
                               </strong>
                               {isOutletStaff
-                                ? 'Terdapat kekurangan barang pada penerimaan fisik di outlet. Klik tombol di samping untuk mengajukan tiket susulan agar Central Kitchen segera menyiapkan dan mengirim sisa bahan.'
-                                : 'Terdapat kekurangan/selisih barang pada penerimaan tiket cabang ini. Pengajuan susulan dilakukan oleh staf cabang pemohon dan akan otomatis muncul di antrean tiket masuk.'}
+                                ? 'Masih ada bahan yang belum diterima sesuai jumlah permintaan, baik karena dikirim sebagian oleh Central Kitchen maupun diterima kurang. Klik tombol di samping untuk mengajukan tiket susulan agar sisa bahan segera dikirim.'
+                                : 'Masih ada bahan yang belum diterima sesuai jumlah permintaan pada tiket cabang ini. Pengajuan susulan dilakukan oleh staf cabang pemohon dan akan otomatis muncul di antrean tiket masuk.'}
                             </div>
                             {isOutletStaff && (
                               <button
@@ -1309,8 +1336,8 @@ const Permintaan = () => {
                   </div>
                 )}
 
-                {/* Tombol Cetak Surat Jalan */}
-                {!isOutletStaff && (
+                {/* Tombol Cetak Surat Jalan (disembunyikan selama tiket masih DIAJUKAN) */}
+                {canPrintSuratJalan(selectedTicket) && (
                   <div className="pt-4 border-t border-line mt-4">
                     <button
                       type="button"

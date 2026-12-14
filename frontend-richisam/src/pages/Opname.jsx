@@ -629,7 +629,7 @@ const Opname = () => {
                     <div className="text-xs">
                       <span className="font-bold text-white block">Terapkan Penyesuaian Stok (Stock Adjustment)</span>
                       <span className="text-stone-400 block mt-0.5">
-                        Jika dicentang, stok sistem akan otomatis diubah menyesuaikan hasil hitungan fisik lapangan.
+                        Jika dicentang, selisih dicatat sebagai mutasi pada shift berjalan (kurang = Keluar, lebih = Masuk) sehingga stok sistem sama dengan hasil hitungan fisik lapangan.
                       </span>
                     </div>
                   </label>

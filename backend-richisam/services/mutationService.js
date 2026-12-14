@@ -2,120 +2,9 @@ const pool = require('../config/db');
 const NotificationService = require('./notificationService');
 const ShiftService = require('./shiftService');
 const AuditService = require('./auditService');
+const { currentShift } = require('../utils/shiftClock');
 
 class MutationService {
-  static _lastHealTime = 0;
-
-  static async healAccidentalMassZeroMutations() {
-    if (process.env.JEST_WORKER_ID) return;
-    const now = Date.now();
-    if (now - this._lastHealTime < 60000) return;
-    try {
-      // 1. Bersihkan baris mutasi mass-zero akibat default sak=0 (ketika >= 10 produk dalam 1 shift mengalami masuk=0, sak=0, keluar=saw)
-      const delRes = await pool.query(`
-        WITH affected_shifts AS (
-          SELECT outlet_id, tanggal, shift
-          FROM stock_mutations
-          WHERE masuk = 0 AND sak = 0 AND keluar = saw AND saw > 0
-          GROUP BY outlet_id, tanggal, shift
-          HAVING COUNT(*) >= 10
-        )
-        DELETE FROM stock_mutations m
-        USING affected_shifts a
-        WHERE m.outlet_id = a.outlet_id
-          AND m.tanggal = a.tanggal
-          AND m.shift = a.shift
-          AND m.masuk = 0 AND m.sak = 0 AND m.keluar = m.saw AND m.saw > 0
-        RETURNING m.outlet_id, m.product_id
-      `);
-
-      // 2. Bersihkan baris kosong berantai (saw=0, masuk=0, keluar=0, sak=0)
-      await pool.query(`
-        DELETE FROM stock_mutations
-        WHERE saw = 0 AND masuk = 0 AND keluar = 0 AND sak = 0
-      `);
-
-      // 3. Sinkronkan rantai SAW -> SAK antar shift (PAGI -> SORE -> MIDNIGHT) dan pastikan rumus K = SAW + M - SAK selalu konsisten
-      await pool.query(`
-        WITH ordered_muts AS (
-          SELECT 
-            m.id,
-            m.outlet_id,
-            m.product_id,
-            m.saw,
-            m.masuk,
-            m.keluar,
-            m.sak,
-            COALESCE(
-              LAG(m.sak) OVER (
-                PARTITION BY m.outlet_id, m.product_id 
-                ORDER BY m.tanggal ASC, (CASE m.shift WHEN 'PAGI' THEN 1 WHEN 'SORE' THEN 2 WHEN 'MIDNIGHT' THEN 3 ELSE 0 END) ASC, m.id ASC
-              ),
-              CASE WHEN m.saw = 0 THEN ob.qty ELSE m.saw END
-            ) AS expected_saw
-          FROM stock_mutations m
-          LEFT JOIN opening_balances ob ON ob.outlet_id = m.outlet_id AND ob.product_id = m.product_id
-        )
-        UPDATE stock_mutations m
-        SET 
-          saw = o.expected_saw,
-          sak = GREATEST(0, o.expected_saw + m.masuk - GREATEST(0, m.keluar)),
-          keluar = GREATEST(0, o.expected_saw + m.masuk - GREATEST(0, o.expected_saw + m.masuk - GREATEST(0, m.keluar))),
-          updated_at = CURRENT_TIMESTAMP
-        FROM ordered_muts o
-        WHERE m.id = o.id
-          AND o.expected_saw IS NOT NULL
-          AND m.saw IS DISTINCT FROM o.expected_saw
-      `);
-
-      // 3b. Pastikan seluruh baris mutasi memiliki nilai keluar = GREATEST(0, saw + masuk - sak) agar Tutup Shift 100% klop dengan Mutasi Stok
-      await pool.query(`
-        UPDATE stock_mutations
-        SET 
-          keluar = GREATEST(0, saw + masuk - sak),
-          sak = GREATEST(0, saw + masuk - GREATEST(0, saw + masuk - sak)),
-          updated_at = CURRENT_TIMESTAMP
-        WHERE keluar IS DISTINCT FROM GREATEST(0, saw + masuk - sak)
-      `);
-
-      // 4. Jika ada baris yang dipulihkan atau ada stok 0 tanpa mutasi sak=0, kembalikan qty_current ke saldo valid terakhir
-      if (delRes.rowCount > 0) {
-        await pool.query(`
-          UPDATE stocks s
-          SET qty_current = COALESCE(
-            (
-              SELECT m.sak
-              FROM stock_mutations m
-              WHERE m.outlet_id = s.outlet_id AND m.product_id = s.product_id
-              ORDER BY m.tanggal DESC,
-                       (CASE m.shift WHEN 'MIDNIGHT' THEN 3 WHEN 'SORE' THEN 2 WHEN 'PAGI' THEN 1 ELSE 0 END) DESC,
-                       m.id DESC
-              LIMIT 1
-            ),
-            (
-              SELECT NULLIF(ob.qty, 0)
-              FROM opening_balances ob
-              WHERE ob.outlet_id = s.outlet_id AND ob.product_id = s.product_id
-              LIMIT 1
-            ),
-            CASE WHEN o.tipe = 'PUSAT' THEN 500 ELSE 100 END
-          ),
-          updated_at = CURRENT_TIMESTAMP
-          FROM outlets o
-          WHERE s.outlet_id = o.id
-            AND s.qty_current = 0
-            AND NOT EXISTS (
-              SELECT 1 FROM stock_mutations m2
-              WHERE m2.outlet_id = s.outlet_id AND m2.product_id = s.product_id AND m2.sak = 0
-            )
-        `);
-      }
-      this._lastHealTime = Date.now();
-    } catch (err) {
-      console.error('Error in healAccidentalMassZeroMutations:', err.message);
-    }
-  }
-
   static getPreviousShift(dateStr, shift) {
     const dateObj = new Date(dateStr);
     if (shift === 'MIDNIGHT') return { date: dateStr, shift: 'SORE' };
@@ -137,7 +26,6 @@ class MutationService {
   }
 
   static async getMutationForm(outlet_id, tanggal, shift) {
-    await this.healAccidentalMassZeroMutations();
     this.getPreviousShift(tanggal, shift);
 
     const res = await pool.query(
@@ -282,6 +170,89 @@ class MutationService {
       'INSERT INTO stocks (outlet_id, product_id, qty_current, updated_at) VALUES ($1, $2, $3, CURRENT_TIMESTAMP) ON CONFLICT (outlet_id, product_id) DO UPDATE SET qty_current = EXCLUDED.qty_current, updated_at = EXCLUDED.updated_at',
       [outlet_id, product_id, latestSak]
     );
+  }
+
+  /**
+   * Penyesuaian hasil stok opname dicatat sebagai mutasi pada shift operasional saat ini,
+   * sehingga SAK shift tersebut = hasil hitung fisik dan rantai SAW = SAK shift sebelumnya
+   * tetap utuh. Kekurangan fisik dicatat sebagai Keluar, kelebihan fisik sebagai Masuk.
+   * Tanpa pencatatan ini, penyimpanan mutasi berikutnya akan mengembalikan stok ke angka lama.
+   * Dipanggil di dalam transaksi finalisasi opname (client yang sama).
+   */
+  static async recordOpnameAdjustment(client, { outlet_id, product_id, qty_fisik, user_id }) {
+    const { tanggal, shift } = currentShift();
+    const fisik = Number(qty_fisik);
+
+    const locked = await client.query(
+      `SELECT 1 FROM shift_closings WHERE outlet_id = $1 AND shift_date = $2::date AND shift_name = $3 AND status = 'CLOSED'`,
+      [outlet_id, tanggal, shift]
+    );
+    if (locked.rows.length > 0) {
+      throw new Error(`Shift ${shift} ${tanggal} di lokasi opname sudah ditutup & dikunci. Buka kunci shift tersebut terlebih dahulu agar penyesuaian stok dapat dicatat.`);
+    }
+
+    const exist = await client.query(
+      `SELECT id, saw, masuk, keluar, sak FROM stock_mutations
+       WHERE outlet_id = $1 AND product_id = $2 AND tanggal = $3::date AND shift = $4::shift_enum
+       FOR UPDATE`,
+      [outlet_id, product_id, tanggal, shift]
+    );
+
+    if (exist.rows.length > 0) {
+      const row = exist.rows[0];
+      const delta = fisik - Number(row.sak);
+      if (delta !== 0) {
+        await client.query(
+          'UPDATE stock_mutations SET masuk = $1, keluar = $2, sak = $3, updated_at = CURRENT_TIMESTAMP WHERE id = $4',
+          [Number(row.masuk) + Math.max(0, delta), Number(row.keluar) + Math.max(0, -delta), fisik, row.id]
+        );
+      }
+    } else {
+      const prevMut = await client.query(
+        `SELECT sak FROM stock_mutations
+         WHERE outlet_id = $1 AND product_id = $2
+           AND (
+             tanggal < $3::date
+             OR (
+               tanggal = $3::date
+               AND (CASE shift::text WHEN 'PAGI' THEN 1 WHEN 'SORE' THEN 2 WHEN 'MIDNIGHT' THEN 3 ELSE 0 END)
+                 < (CASE $4::text WHEN 'PAGI' THEN 1 WHEN 'SORE' THEN 2 WHEN 'MIDNIGHT' THEN 3 ELSE 0 END)
+             )
+           )
+         ORDER BY tanggal DESC,
+                  (CASE shift::text WHEN 'MIDNIGHT' THEN 3 WHEN 'SORE' THEN 2 WHEN 'PAGI' THEN 1 ELSE 0 END) DESC,
+                  id DESC
+         LIMIT 1`,
+        [outlet_id, product_id, tanggal, shift]
+      );
+
+      let saw;
+      if (prevMut.rows.length > 0) {
+        saw = Number(prevMut.rows[0].sak);
+      } else {
+        const opBal = await client.query(
+          `SELECT COALESCE(
+             (SELECT qty FROM opening_balances WHERE outlet_id = $1 AND product_id = $2 LIMIT 1),
+             (SELECT qty_current FROM stocks WHERE outlet_id = $1 AND product_id = $2 LIMIT 1),
+             0
+           ) AS qty`,
+          [outlet_id, product_id]
+        );
+        saw = Number(opBal.rows[0]?.qty ?? 0);
+      }
+
+      const delta = fisik - saw;
+      await client.query(
+        `INSERT INTO stock_mutations (product_id, outlet_id, tanggal, shift, saw, masuk, keluar, sak, harga_snapshot, created_by, sumber_masuk)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, (SELECT harga FROM products WHERE id = $1), $9, 'MANUAL')`,
+        [product_id, outlet_id, tanggal, shift, saw, Math.max(0, delta), Math.max(0, -delta), fisik, user_id]
+      );
+    }
+
+    // Sinkronkan shift sesudahnya (bila ada) dan saldo berjalan di tabel stocks
+    const errors = [];
+    await this._resyncFollowingShifts(client, outlet_id, product_id, tanggal, shift, errors);
+    if (errors.length > 0) throw new Error(errors[0].message);
   }
 
   static async createMutations(outlet_id, tanggal, shift, items, user_id) {
@@ -450,7 +421,7 @@ class MutationService {
     }
   }
   
-  static async updateMutation(id, masuk, sak, userId = null) {
+  static async updateMutation(id, masuk, sak, userId = null, lokasiTugas = null) {
      // Koreksi mutasi (harus shift terbaru yg belum diikuti mutasi lain)
      const client = await pool.connect();
      try {
@@ -459,6 +430,11 @@ class MutationService {
        const mut = await client.query('SELECT *, tanggal::text AS tanggal_str FROM stock_mutations WHERE id = $1 FOR UPDATE', [id]);
        if (mut.rows.length === 0) throw new Error('Mutasi tidak ditemukan');
        const m = mut.rows[0];
+
+       // Staf hanya boleh mengoreksi mutasi di lokasi tempatnya bertugas
+       if (lokasiTugas !== null && lokasiTugas !== undefined && Number(m.outlet_id) !== Number(lokasiTugas)) {
+         throw new Error('Akses ditolak: Anda tidak dapat mengubah mutasi cabang lain');
+       }
 
        // Cek Kunci Shift
        // Gunakan representasi teks dari DB: `Date#toISOString()` menggeser tanggal ke hari sebelumnya pada server WITA (UTC+8)

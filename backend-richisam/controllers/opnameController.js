@@ -1,3 +1,4 @@
+const { boundOutletId } = require('../middlewares/authMiddleware');
 const OpnameService = require('../services/opnameService');
 const AuditService = require('../services/auditService');
 const { isBlank, isIntAtLeast } = require('../utils/validators');
@@ -42,7 +43,8 @@ exports.updateOpnameItems = async (req, res) => {
     if (!existing) {
       return res.status(404).json({ success: false, message: 'Opname tidak ditemukan' });
     }
-    if (req.user.role === 'STAF_CABANG' && Number(existing.outlet_id) !== Number(req.user.outlet_id)) {
+    const lokasiTugas = boundOutletId(req.user);
+    if (lokasiTugas !== null && Number(existing.outlet_id) !== Number(lokasiTugas)) {
       return res.status(403).json({ success: false, message: 'Akses ditolak: Anda tidak dapat mengubah opname cabang lain' });
     }
     await OpnameService.updateOpnameItems(id, items, asset_items || []);

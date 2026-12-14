@@ -70,7 +70,7 @@ const defectSchema = z.object({
   qty: z.coerce.number().int().positive(),
   keterangan: z.string().optional(),
   deskripsi: z.string().optional(),
-  tipe: z.string().optional(),
+  tipe: z.enum(['RETUR', 'BUANG', 'RUSAK']).optional().default('RETUR'),
   batch_id: z.coerce.number().int().positive().optional()
 });
 
@@ -126,7 +126,8 @@ exports.reportDefect = async (req, res) => {
       parsed.data.qty, 
       deskripsi, 
       foto_url, 
-      req.user.id
+      req.user.id,
+      parsed.data.tipe
     );
 
     if (parsed.data.batch_id) {
@@ -158,6 +159,9 @@ exports.reportDefect = async (req, res) => {
 
 exports.processDefect = async (req, res) => {
   try {
+    if (req.user?.role !== 'ADMIN_PUSAT') {
+      return res.status(403).json({ success: false, message: 'Akses ditolak: Hanya Admin Pusat yang dapat memproses laporan defect' });
+    }
     const id = parseInt(req.params.id);
     const parsed = updateSchema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ success: false, message: 'Validasi gagal', data: parsed.error.format() });

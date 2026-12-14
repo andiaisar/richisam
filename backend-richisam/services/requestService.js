@@ -135,7 +135,7 @@ class RequestService {
       // DIPROSES → DIPROSES diizinkan untuk menyimpan alokasi qty; tiket SELESAI bersifat final
       // (mencegah barang yang sama dipotong dari CK / ditambahkan ke cabang dua kali).
       const ALLOWED_TRANSITIONS = {
-        DIAJUKAN: ['DIPROSES', 'DIKIRIM'],
+        DIAJUKAN: ['DIPROSES'],
         DIPROSES: ['DIPROSES', 'DIKIRIM'],
         DIKIRIM: ['SELESAI'],
         SELESAI: []
@@ -145,18 +145,40 @@ class RequestService {
           throw new Error('Tiket sudah SELESAI (final) dan tidak dapat diubah lagi. Gunakan tiket susulan bila ada kekurangan barang.');
         }
         if (newStatus === 'SELESAI') throw new Error('Tiket belum dikirim oleh Central Kitchen');
+        if (tiket.status === 'DIAJUKAN' && newStatus === 'DIKIRIM') {
+          throw new Error('Tiket harus diproses (DIPROSES) terlebih dahulu sebelum dikirim.');
+        }
         throw new Error(`Perubahan status dari ${tiket.status} ke ${newStatus} tidak diizinkan.`);
       }
 
+      // Validasi dua arah: proses & kirim hanya oleh Staf CK, konfirmasi penerimaan hanya oleh Staf Outlet pemohon.
+      // Admin Pusat dan Owner dapat memantau tiket, tetapi tidak ikut memproses maupun mengonfirmasinya.
       const isCK = req_user.role === 'ADMIN_GUDANG';
-      const isPusatOrOwner = req_user.role === 'ADMIN_PUSAT' || req_user.role === 'OWNER';
       let hasDiscrepancy = false;
 
       // 1. Memproses atau Mengirim Tiket (DIPROSES atau DIKIRIM)
-      // Staf Cabang tidak boleh mengubah status pengiriman; hanya Admin Gudang (CK), Admin Pusat, atau Owner
+      // Hanya Staf Central Kitchen (ADMIN_GUDANG) yang boleh memproses dan mengirim tiket
       if (newStatus === 'DIPROSES' || newStatus === 'DIKIRIM') {
-        if (!isCK && !isPusatOrOwner) {
-          throw new Error('Staf tidak dapat mengubah status pengiriman. Hanya Admin Pusat atau Admin Gudang (CK) yang berhak memproses dan mengirim barang.');
+        if (!isCK) {
+          throw new Error('Hanya Staf Central Kitchen (CK) yang dapat memproses dan mengirim tiket permintaan.');
+        }
+
+        if (Array.isArray(itemsPayload) && itemsPayload.length > 0) {
+          const ticketItemsRes = await client.query(
+            `SELECT rti.id, rti.product_id, rti.qty_diminta, p.nama
+             FROM restock_ticket_items rti JOIN products p ON p.id = rti.product_id
+             WHERE rti.ticket_id = $1`,
+            [id]
+          );
+          for (const itm of itemsPayload) {
+            if (itm.qty_dikirim === undefined || itm.qty_dikirim === null) continue;
+            const target = ticketItemsRes.rows.find(r => Number(r.id) === Number(itm.id) || Number(r.product_id) === Number(itm.product_id));
+            if (!target) throw new Error('Barang yang dikirim tidak terdapat pada tiket ini.');
+            const qtyKirimBaru = parseInt(itm.qty_dikirim, 10) || 0;
+            if (qtyKirimBaru > Number(target.qty_diminta)) {
+              throw new Error(`Jumlah kirim "${target.nama}" (${qtyKirimBaru}) melebihi jumlah yang diminta cabang (${target.qty_diminta}).`);
+            }
+          }
         }
 
         // Potong stok Central Kitchen (outlet_id = 1) saat status diubah menjadi DIKIRIM
@@ -183,6 +205,9 @@ class RequestService {
             const itmMatch = itemsPayload && itemsPayload.find(p => Number(p.id) === Number(item.id) || Number(p.product_id) === Number(item.product_id));
             const qty = parseInt(itmMatch?.qty_dikirim !== undefined ? itmMatch.qty_dikirim : (qty_approved || item.qty_dikirim || item.qty_diminta), 10) || 0;
             if (qty <= 0) continue;
+            if (qty > Number(item.qty_diminta)) {
+              throw new Error(`Jumlah kirim (${qty}) melebihi jumlah yang diminta cabang (${item.qty_diminta}).`);
+            }
 
             const prevMut = await client.query(
               `SELECT sak FROM stock_mutations
@@ -208,13 +233,14 @@ class RequestService {
             const sak = Math.max(0, saw - qty);
 
             await client.query(
-              `INSERT INTO stock_mutations (product_id, outlet_id, tanggal, shift, saw, masuk, keluar, sak, created_by, sumber_masuk, ticket_id) 
-               VALUES ($1, $2, $3, $4, $5, 0, $6, $7, $8, 'TIKET', $9)
+              `INSERT INTO stock_mutations (product_id, outlet_id, tanggal, shift, saw, masuk, keluar, sak, created_by, sumber_masuk, ticket_id, harga_snapshot) 
+               VALUES ($1, $2, $3, $4, $5, 0, $6, $7, $8, 'TIKET', $9, (SELECT harga FROM products WHERE id = $1))
                ON CONFLICT (product_id, outlet_id, tanggal, shift)
                DO UPDATE SET 
                  keluar = stock_mutations.keluar + EXCLUDED.keluar,
                  sak = EXCLUDED.sak,
-                 ticket_id = EXCLUDED.ticket_id`,
+                 ticket_id = EXCLUDED.ticket_id,
+                 harga_snapshot = COALESCE(stock_mutations.harga_snapshot, EXCLUDED.harga_snapshot)`,
               [item.product_id, CK_OUTLET_ID, tanggal, shift, saw, qty, sak, req_user.id, tiket.id]
             );
             await client.query('UPDATE stocks SET qty_current = $1 WHERE outlet_id = $2 AND product_id = $3', [sak, CK_OUTLET_ID, item.product_id]);
@@ -224,9 +250,12 @@ class RequestService {
       }
 
       // 2. Mengonfirmasi Penerimaan Tiket di Cabang (SELESAI)
-      // Hanya boleh dilakukan oleh Staf Cabang Pemohon (yang menerima fisik di outlet), Admin Pusat, atau Owner
+      // Hanya boleh dilakukan oleh Staf Outlet pemohon yang menerima fisik barang di cabangnya
       if (newStatus === 'SELESAI') {
-        if (req_user.role === 'STAF_CABANG' && !isCK && Number(tiket.outlet_id) !== Number(req_user.outlet_id)) {
+        if (req_user.role !== 'STAF_CABANG') {
+          throw new Error('Konfirmasi penerimaan hanya dapat dilakukan oleh Staf Outlet pemohon setelah barang diterima.');
+        }
+        if (Number(tiket.outlet_id) !== Number(req_user.outlet_id)) {
           throw new Error('Anda tidak memiliki akses untuk menerima tiket cabang lain');
         }
         if (tiket.status !== 'DIKIRIM') throw new Error('Tiket belum dikirim oleh Central Kitchen');
@@ -250,8 +279,15 @@ class RequestService {
 
           const itemCatatan = itmMatch?.catatan !== undefined ? itmMatch.catatan : item.catatan;
 
+          if (qtyDiterima > qtyKirim) {
+            throw new Error(`Jumlah diterima (${qtyDiterima}) tidak boleh melebihi jumlah yang dikirim Central Kitchen (${qtyKirim}).`);
+          }
           if (qtyDiterima < qtyKirim) {
             hasDiscrepancy = true;
+            const catatanSelisih = (itemCatatan || rootCatatan || '').toString().trim();
+            if (!catatanSelisih) {
+              throw new Error('Catatan selisih wajib diisi untuk barang yang diterima kurang dari jumlah yang dikirim.');
+            }
           }
 
           // Update restock_ticket_items jika ada payload checklist atau catatan
@@ -288,13 +324,14 @@ class RequestService {
           const sak = saw + qtyDiterima;
 
           await client.query(
-            `INSERT INTO stock_mutations (product_id, outlet_id, tanggal, shift, saw, masuk, keluar, sak, created_by, sumber_masuk, ticket_id) 
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'TIKET', $10)
+            `INSERT INTO stock_mutations (product_id, outlet_id, tanggal, shift, saw, masuk, keluar, sak, created_by, sumber_masuk, ticket_id, harga_snapshot) 
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'TIKET', $10, (SELECT harga FROM products WHERE id = $1))
              ON CONFLICT (product_id, outlet_id, tanggal, shift)
              DO UPDATE SET 
                masuk = stock_mutations.masuk + EXCLUDED.masuk,
                sak = EXCLUDED.sak,
-               ticket_id = EXCLUDED.ticket_id`,
+               ticket_id = EXCLUDED.ticket_id,
+               harga_snapshot = COALESCE(stock_mutations.harga_snapshot, EXCLUDED.harga_snapshot)`,
             [item.product_id, tiket.outlet_id, tanggal, shift, saw, qtyDiterima, 0, sak, req_user.id, tiket.id]
           );
 
@@ -443,13 +480,14 @@ class RequestService {
         const sak = saw + qtyToOutlet;
 
         await client.query(
-          `INSERT INTO stock_mutations (product_id, outlet_id, tanggal, shift, saw, masuk, keluar, sak, created_by, sumber_masuk, ticket_id) 
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'TIKET', $10)
+          `INSERT INTO stock_mutations (product_id, outlet_id, tanggal, shift, saw, masuk, keluar, sak, created_by, sumber_masuk, ticket_id, harga_snapshot) 
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'TIKET', $10, (SELECT harga FROM products WHERE id = $1))
            ON CONFLICT (product_id, outlet_id, tanggal, shift)
            DO UPDATE SET 
              masuk = stock_mutations.masuk + EXCLUDED.masuk,
              sak = EXCLUDED.sak,
-             ticket_id = EXCLUDED.ticket_id`,
+             ticket_id = EXCLUDED.ticket_id,
+             harga_snapshot = COALESCE(stock_mutations.harga_snapshot, EXCLUDED.harga_snapshot)`,
           [item.product_id, outlet_id, tanggal, shift, saw, qtyToOutlet, 0, sak, req_user.id, ticket.id]
         );
 
@@ -462,13 +500,14 @@ class RequestService {
           const sakCK = Number(sawCK) - qtyToOutlet;
 
           await client.query(
-            `INSERT INTO stock_mutations (product_id, outlet_id, tanggal, shift, saw, masuk, keluar, sak, created_by, sumber_masuk, ticket_id) 
-             VALUES ($1, $2, $3, $4, $5, 0, $6, $7, $8, 'TIKET', $9)
+            `INSERT INTO stock_mutations (product_id, outlet_id, tanggal, shift, saw, masuk, keluar, sak, created_by, sumber_masuk, ticket_id, harga_snapshot) 
+             VALUES ($1, $2, $3, $4, $5, 0, $6, $7, $8, 'TIKET', $9, (SELECT harga FROM products WHERE id = $1))
              ON CONFLICT (product_id, outlet_id, tanggal, shift)
              DO UPDATE SET 
                keluar = stock_mutations.keluar + EXCLUDED.keluar,
                sak = EXCLUDED.sak,
-               ticket_id = EXCLUDED.ticket_id`,
+               ticket_id = EXCLUDED.ticket_id,
+               harga_snapshot = COALESCE(stock_mutations.harga_snapshot, EXCLUDED.harga_snapshot)`,
             [item.product_id, CK_OUTLET_ID, tanggal, shift, sawCK, qtyToOutlet, sakCK, req_user.id, ticket.id]
           );
 
@@ -504,6 +543,10 @@ class RequestService {
       // Kekurangan barang baru diketahui setelah penerimaan dikonfirmasi (status SELESAI).
       if (parent.status !== 'SELESAI') {
         throw new Error('Tiket susulan hanya dapat dibuat dari tiket yang sudah diterima (SELESAI) dan memiliki kekurangan barang.');
+      }
+      // Satu tiket hanya boleh punya satu tiket susulan (penanda ditulis pada catatan tiket utama di bawah).
+      if ((parent.catatan || '').includes('[Telah dibuat pengiriman susulan')) {
+        throw new Error('Tiket susulan untuk tiket ini sudah pernah dibuat.');
       }
 
       if (req_user.role === 'STAF_CABANG' && Number(req_user.outlet_id) !== Number(parent.outlet_id)) {

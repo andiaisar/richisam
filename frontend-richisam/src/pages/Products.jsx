@@ -16,6 +16,7 @@ const Products = () => {
   const [searchQuery, setSearchQuery] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('active'); // 'active' | 'inactive' | 'all'
+  const canDeleteProduct = user?.role !== 'OWNER' && statusFilter !== 'inactive';
 
   // Pagination state
   const [currentPage, setCurrentPage] = useState(1);
@@ -432,14 +433,14 @@ const Products = () => {
                               <Edit2 size={13} />
                               <span>Edit</span>
                             </button>
-                            {user?.role !== 'OWNER' && (
+                            {canDeleteProduct && (
                               <button 
                                 onClick={() => openDeleteModal(p)} 
                                 className="btn-action-rose inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer active:scale-95 shadow-xs" 
-                                title="Kelola Penghapusan / Cek Riwayat"
+                                title="Kelola Arsip / Cek Riwayat"
                               >
                                 <Trash2 size={13} />
-                                <span>Hapus</span>
+                                <span>Arsip</span>
                               </button>
                             )}
                           </>
@@ -453,14 +454,14 @@ const Products = () => {
                               <Edit2 size={13} />
                               <span>Edit</span>
                             </button>
-                            {user?.role !== 'OWNER' && (
+                            {canDeleteProduct && (
                               <button 
                                 onClick={() => openDeleteModal(p)} 
                                 className="btn-action-rose inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer active:scale-95 shadow-xs" 
-                                title="Hapus / Nonaktifkan Produk"
+                                title="Arsipkan Produk"
                               >
                                 <Trash2 size={13} />
-                                <span>Hapus</span>
+                                <span>Arsip</span>
                               </button>
                             )}
                           </>

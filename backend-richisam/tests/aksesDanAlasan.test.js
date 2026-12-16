@@ -13,6 +13,7 @@ const { enforceOutletScope, boundOutletId } = require('../middlewares/authMiddle
 const transferController = require('../controllers/transferController');
 const TransferService = require('../services/transferService');
 const shiftController = require('../controllers/shiftController');
+const mutationController = require('../controllers/mutationController');
 const ShiftService = require('../services/shiftService');
 const DefectService = require('../services/defectService');
 const MutationService = require('../services/mutationService');
@@ -28,6 +29,8 @@ const stafCK = { id: 3, role: 'ADMIN_GUDANG', outlet_id: 1 };
 const adminPusat = { id: 1, role: 'ADMIN_PUSAT', outlet_id: null, nama: 'Admin' };
 
 describe('Lokasi tugas Staf CK', () => {
+  afterEach(() => jest.restoreAllMocks());
+
   test('lokasi tugas: Staf Outlet = cabangnya, Staf CK = Gudang Pusat, Admin/Owner = bebas', () => {
     expect(boundOutletId({ role: 'STAF_CABANG', outlet_id: 3 })).toBe(3);
     expect(boundOutletId({ role: 'ADMIN_GUDANG', outlet_id: 1 })).toBe(1);
@@ -52,6 +55,26 @@ describe('Lokasi tugas Staf CK', () => {
     const ticketReq = { user: stafCK, method: 'POST', baseUrl: '/api/requests', originalUrl: '/api/requests/emergency', body: { outlet_id: 3 }, query: {} };
     enforceOutletScope(ticketReq, mockRes(), jest.fn());
     expect(ticketReq.body.outlet_id).toBe(3);
+  });
+
+  test.each([
+    ['Admin Gudang memakai lokasi tugas', { ...stafCK, outlet_id: 2 }, '3', 2],
+    ['Admin Gudang lama memakai lokasi CK', { ...stafCK, outlet_id: null }, undefined, 1],
+    ['Admin Pusat memakai cabang pilihan', adminPusat, '3', '3'],
+  ])('%s untuk form, riwayat, dan ringkasan mutasi', async (_label, user, outletId, expectedOutletId) => {
+    const getForm = jest.spyOn(MutationService, 'getMutationForm').mockResolvedValue([]);
+    const getHistory = jest.spyOn(MutationService, 'getMutations').mockResolvedValue([]);
+    const getSummary = jest.spyOn(MutationService, 'getDailySummary').mockResolvedValue([]);
+    const tanggal = '2026-12-16';
+    const req = { user, query: { outlet_id: outletId, tanggal, shift: 'PAGI' } };
+
+    await mutationController.getMutationForm(req, mockRes());
+    await mutationController.getMutations(req, mockRes());
+    await mutationController.getDailySummary(req, mockRes());
+
+    expect(getForm).toHaveBeenCalledWith(Number(expectedOutletId), tanggal, 'PAGI');
+    expect(getHistory).toHaveBeenCalledWith(undefined, undefined, expectedOutletId, tanggal, 'PAGI', undefined);
+    expect(getSummary).toHaveBeenCalledWith(Number(expectedOutletId), tanggal);
   });
 
   test('koreksi mutasi cabang lain ditolak', async () => {

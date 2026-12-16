@@ -18,7 +18,7 @@ const createMutationSchema = z.object({
 
 exports.getMutationForm = async (req, res) => {
   try {
-    const outlet_id = req.query.outlet_id || req.body?.outlet_id;
+    const outlet_id = boundOutletId(req.user) ?? (req.query.outlet_id || req.body?.outlet_id);
     const { tanggal, shift } = req.query;
 
     if (!outlet_id || !tanggal || !shift) {
@@ -34,7 +34,7 @@ exports.getMutationForm = async (req, res) => {
 
 exports.createMutations = async (req, res) => {
   try {
-    const outlet_id = req.body.outlet_id; // Dari enforceOutletScope jika STAF_CABANG
+    const outlet_id = req.body.outlet_id; // Sudah dibatasi oleh enforceOutletScope.
     if (!outlet_id) return res.status(400).json({ success: false, message: 'outlet_id diperlukan' });
 
     const parsed = createMutationSchema.safeParse(req.body);
@@ -70,7 +70,7 @@ exports.updateMutation = async (req, res) => {
 exports.getMutations = async (req, res) => {
   try {
     const { page, limit, outlet_id, tanggal, shift, product_id } = req.query;
-    const filterOutlet = req.query.outlet_id || outlet_id;
+    const filterOutlet = boundOutletId(req.user) ?? outlet_id;
 
     const result = await MutationService.getMutations(page, limit, filterOutlet, tanggal, shift, product_id);
     res.json({ success: true, message: 'Riwayat mutasi', data: result });
@@ -81,7 +81,8 @@ exports.getMutations = async (req, res) => {
 
 exports.getDailySummary = async (req, res) => {
   try {
-    const { outlet_id, tanggal } = req.query;
+    const { tanggal } = req.query;
+    const outlet_id = boundOutletId(req.user) ?? req.query.outlet_id;
     if (!outlet_id || !tanggal) {
       return res.status(400).json({ success: false, message: 'outlet_id dan tanggal diperlukan' });
     }

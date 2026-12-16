@@ -6,11 +6,12 @@ import toast from 'react-hot-toast';
 
 const Mutasi = () => {
   const { user } = useAuthStore();
-  
+  const isBranchLocked = user?.role === 'STAF_CABANG' || user?.role === 'ADMIN_GUDANG';
+  const lockedOutletId = user?.outlet_id ? String(user.outlet_id) : (user?.role === 'ADMIN_GUDANG' ? '1' : '');
+
   const [outlets, setOutlets] = useState([]);
-  const [selectedOutlet, setSelectedOutlet] = useState(() => {
-    return user?.role === 'STAF_CABANG' ? user.outlet_id?.toString() || '' : '';
-  });
+  const [chosenOutlet, setChosenOutlet] = useState('');
+  const selectedOutlet = isBranchLocked ? lockedOutletId : chosenOutlet;
   const [tanggal, setTanggal] = useState(new Date().toISOString().split('T')[0]);
   const [shift, setShift] = useState('PAGI');
   const [searchQuery, setSearchQuery] = useState('');
@@ -24,13 +25,13 @@ const Mutasi = () => {
   const inputRefs = useRef({});
 
   useEffect(() => {
-    if (user?.role !== 'STAF_CABANG') {
+    if (!isBranchLocked) {
       const fetchOutlets = async () => {
         try {
           const res = await axiosClient.get('/outlets');
           setOutlets(res?.data?.data || res?.data || []);
           if (res?.data?.length > 0) {
-            setSelectedOutlet(res.data[0].id.toString());
+            setChosenOutlet(res.data[0].id.toString());
           }
         } catch {
           toast.error('Gagal memuat cabang');
@@ -38,7 +39,7 @@ const Mutasi = () => {
       };
       fetchOutlets();
     }
-  }, [user]);
+  }, [isBranchLocked]);
 
   const fetchForm = async () => {
     if (!selectedOutlet) return toast.error('Pilih outlet terlebih dahulu');
@@ -279,12 +280,12 @@ const Mutasi = () => {
       <div className="bg-[#1A1412] border border-[#2D241E] rounded-3xl shadow-xl overflow-hidden flex flex-col">
         {/* Filter Bar */}
         <div className="p-5 border-b border-[#241C18] bg-[#140F0D]/60 grid grid-cols-1 md:grid-cols-4 gap-4 items-end">
-          {user?.role !== 'STAF_CABANG' && (
+          {!isBranchLocked && (
             <div className="space-y-1.5">
               <label className="text-xs font-bold text-stone-300 uppercase tracking-wider">Cabang / Outlet</label>
               <select 
                 value={selectedOutlet}
-                onChange={e => setSelectedOutlet(e.target.value)}
+                onChange={e => setChosenOutlet(e.target.value)}
                 className="w-full px-3.5 py-2.5 bg-[#140F0D] border border-[#2D241E] rounded-xl text-sm text-white focus:outline-none focus:border-[#F9610D]"
               >
                 <option value="">-- Pilih Outlet --</option>
@@ -352,9 +353,6 @@ const Mutasi = () => {
             </div>
 
             <div className="flex flex-wrap items-center gap-2 text-xs">
-              <span className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-orange-950/30 border border-[#F9610D]/30 text-xs text-[#FFCE00] font-medium">
-                ✨ <strong>Input 2-Arah:</strong> Ketik di <strong>Keluar</strong> atau di <strong>Fisik</strong> (otomatis saling menghitung).
-              </span>
               <button
                 type="button"
                 onClick={() => setOnlyMoving(prev => !prev)}
@@ -527,7 +525,9 @@ const Mutasi = () => {
           ) : (
             <div className="py-24 text-center">
               <FileText size={48} className="mx-auto text-stone-600 mb-3" />
-              <p className="text-stone-400 text-sm font-semibold">Pilih cabang, tanggal, dan shift lalu tekan Tampilkan Form</p>
+              <p className="text-stone-400 text-sm font-semibold">
+                {isBranchLocked ? 'Pilih tanggal dan shift' : 'Pilih cabang, tanggal, dan shift'} lalu tekan Tampilkan Form
+              </p>
             </div>
           )}
         </div>

@@ -9,6 +9,6 @@ router.get('/form', mutationController.getMutationForm);
 router.post('/', authorize('STAF_CABANG', 'ADMIN_PUSAT', 'OWNER', 'ADMIN_GUDANG'), mutationController.createMutations);
 router.put('/:id', authorize('STAF_CABANG', 'ADMIN_PUSAT', 'OWNER', 'ADMIN_GUDANG'), mutationController.updateMutation);
 router.get('/daily-summary', mutationController.getDailySummary);
-router.get('/', mutationController.getMutations); // Staf lihat cabangnya, admin/owner bisa semua (tergantung query)
+router.get('/', mutationController.getMutations); // Staf Cabang dan Admin Gudang dibatasi ke lokasi tugasnya.
 
 module.exports = router;

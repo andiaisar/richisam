@@ -9,7 +9,11 @@ Jika dependensi belum terpasang, jalankan `npm ci` di dalam masing-masing folder
 Dari folder utama proyek, jalankan `bash lokal.sh` sebagai pengguna biasa.
 Buka [Richisam lokal](http://127.0.0.1:5174) dan masuk dengan akun contoh
 `owner` dan kata sandi `password123`. API lokal memakai port 5001.
-Tekan Ctrl+C di terminal yang sama untuk menghentikan aplikasi dan PostgreSQL.
+Jika aplikasi sudah berjalan, `bash lokal.sh` akan menampilkan tautannya.
+Jika hanya PostgreSQL Richisam yang aktif, skrip akan memakai database tersebut
+dan menjalankan backend serta frontend. Tekan Ctrl+C di terminal pertama untuk
+menghentikan layanan yang dimulai oleh skrip itu. PostgreSQL yang sebelumnya
+sudah aktif akan tetap berjalan.
 Setiap kali aplikasi dimulai ulang, masuk kembali karena kunci sesi dibuat ulang.
 
 Saat pertama dijalankan, skrip membuat database berisi data contoh di

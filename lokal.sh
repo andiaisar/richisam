@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Jalankan dari Linux dengan "bash lokal.sh". Ctrl+C menghentikan ketiga layanan.
+# Jalankan dari Linux dengan "bash lokal.sh". Ctrl+C menghentikan layanan yang dimulai skrip ini.
 set -euo pipefail
 cd "$(dirname "$0")"
 umask 077
@@ -16,16 +16,42 @@ if [[ ! -f "$PGDATA/PG_VERSION" ]]; then
   initdb -D "$PGDATA" --auth-local=peer --auth-host=reject --encoding=UTF8 --locale=C >/dev/null
 fi
 
+web_url=http://127.0.0.1:5174
+api_url=http://127.0.0.1:5001
+pg_started=false
+
+app_running() {
+  node - "$api_url/health" "$web_url" <<'NODE'
+const [api, web] = process.argv.slice(2);
+async function check() {
+  const options = { signal: AbortSignal.timeout(2500), redirect: 'error' };
+  const [backend, frontend] = await Promise.all([fetch(api, options), fetch(web, options)]);
+  if (!backend.ok || !frontend.ok) return false;
+  const health = await backend.json();
+  return health.status === 'ok' && health.message?.includes('Richisam') &&
+    (await frontend.text()).includes('RichiStock');
+}
+check().then(ok => process.exit(ok ? 0 : 1)).catch(() => process.exit(1));
+NODE
+}
+
 cleanup() {
   if [[ -n ${web_pid:-} ]]; then kill "$web_pid" 2>/dev/null || true; fi
   if [[ -n ${api_pid:-} ]]; then kill "$api_pid" 2>/dev/null || true; fi
-  pg_ctl -D "$PGDATA" -m fast -w stop
+  if [[ "$pg_started" == true ]]; then
+    pg_ctl -D "$PGDATA" -m fast -w stop
+  fi
 }
 if pg_ctl -D "$PGDATA" status >/dev/null; then
-  echo "PostgreSQL Richisam sudah aktif. Periksa terminal lokal sebelumnya." >&2
-  exit 1
+  if app_running; then
+    echo "Richisam sudah berjalan. Buka $web_url"
+    exit 0
+  fi
+  echo "Menggunakan PostgreSQL Richisam yang sudah aktif."
+else
+  pg_ctl -D "$PGDATA" -l "$PGDATA/server.log" -o "-h '' -k . -p $PGPORT" -w start
+  pg_started=true
 fi
-pg_ctl -D "$PGDATA" -l "$PGDATA/server.log" -o "-h '' -k . -p $PGPORT" -w start
 trap cleanup EXIT
 trap 'exit 130' INT TERM
 
@@ -42,7 +68,7 @@ psql -Xq -v ON_ERROR_STOP=1 -c 'SELECT id FROM users LIMIT 0' >/dev/null
   export DATABASE_URL='' DB_SSL=false DB_HOST="$PGHOST" DB_PORT="$PGPORT"
   export DB_USER="$PGUSER" DB_NAME="$PGDATABASE" DB_PASSWORD=''
   export NODE_ENV=development VERCEL='' PORT=5001 LOCAL_ONLY=1
-  export FRONTEND_URL=http://127.0.0.1:5174
+  export FRONTEND_URL="$web_url"
   JWT_SECRET="$(node -p "require('node:crypto').randomBytes(32).toString('hex')")"
   export JWT_SECRET
   exec node server.js
@@ -50,7 +76,7 @@ psql -Xq -v ON_ERROR_STOP=1 -c 'SELECT id FROM users LIMIT 0' >/dev/null
 api_pid=$!
 (
   cd frontend-richisam
-  export VITE_API_URL=http://127.0.0.1:5001/api
+  export VITE_API_URL="$api_url/api"
   exec node node_modules/vite/bin/vite.js --host 127.0.0.1 --port 5174 --strictPort
 ) &
 web_pid=$!

@@ -133,8 +133,13 @@ app.use((err, req, res, next) => {
 
 const PORT = process.env.PORT || 5000;
 if (!process.env.VERCEL) {
-  app.listen(PORT, () => {
-    console.log(`🚀 Server berjalan di http://localhost:${PORT}`);
+  const host = process.env.LOCAL_ONLY === '1' ? '127.0.0.1' : undefined;
+  app.listen(PORT, host, (error) => {
+    if (error) {
+      console.error('Server gagal berjalan:', error.message);
+      process.exit(1);
+    }
+    console.log(`🚀 Server berjalan di http://${host || 'localhost'}:${PORT}`);
   });
 }
 

@@ -290,11 +290,10 @@ const Users = () => {
                           );
                         }
                         if (u.outlet_name) {
-                          const isCK = u.outlet_id === 1 || u.outlet_name.toLowerCase().includes('central kitchen') || u.outlet_name.toLowerCase().includes('ck');
                           return (
                             <div className="flex items-center gap-2">
                               <span className="font-semibold text-ink text-sm max-w-[170px] truncate block" title={u.outlet_name}>{u.outlet_name}</span>
-                              {isCK && (
+                              {u.outlet_tipe === 'PUSAT' && (
                                 <span className="px-1.5 py-0.5 rounded text-[10px] font-bold badge-role-ck whitespace-nowrap">
                                   Pusat
                                 </span>

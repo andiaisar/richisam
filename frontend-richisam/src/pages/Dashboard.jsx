@@ -23,6 +23,7 @@ import {
   Wrench
 } from 'lucide-react';
 import useAuthStore from '../store/useAuthStore';
+import { isCentralKitchenStaff } from '../utils/outlet';
 import useThemeStore from '../store/useThemeStore';
 import { Link, useNavigate } from 'react-router-dom';
 import VisualChartsSection from '../components/VisualChartsSection';
@@ -153,12 +154,7 @@ const Dashboard = () => {
     branchPerformance.find((b) => Number(b.id) === Number(user?.outlet_id));
   const resolvedUserOutletName = user?.outlet_name || matchedUserOutlet?.nama || 'Outlet Cabang';
 
-  const isCKAccount =
-    user?.role === 'ADMIN_GUDANG' ||
-    (user?.role === 'STAF_CABANG' &&
-      (Number(user?.outlet_id) === 1 ||
-        resolvedUserOutletName.toLowerCase().includes('central kitchen') ||
-        resolvedUserOutletName.toLowerCase().includes('ck')));
+  const isCKAccount = isCentralKitchenStaff(user);
 
   const roleDisplay =
     user?.role === 'ADMIN_PUSAT'

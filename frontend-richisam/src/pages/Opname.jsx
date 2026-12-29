@@ -6,6 +6,7 @@ import {
   ArrowLeft, Printer, ShieldAlert, Store, Calendar
 } from 'lucide-react';
 import useAuthStore from '../store/useAuthStore';
+import { isCentralKitchenStaff } from '../utils/outlet';
 import toast from 'react-hot-toast';
 import BeritaAcaraOpnameModal from '../components/BeritaAcaraOpnameModal';
 import Pagination from '../components/Pagination';
@@ -42,8 +43,7 @@ const Opname = () => {
   const [searchTableQuery, setSearchTableQuery] = useState('');
 
   const canFinalize = user?.role === 'ADMIN_PUSAT' || user?.role === 'OWNER';
-  const isCK = user?.role === 'ADMIN_GUDANG' || (user?.role === 'STAF_CABANG' && (Number(user?.outlet_id) === 1 || user?.outlet_name?.toLowerCase().includes('central kitchen') || user?.outlet_name?.toLowerCase().includes('ck')));
-  const isOutletStaff = user?.role === 'STAF_CABANG' && !isCK;
+  const isCK = isCentralKitchenStaff(user);
 
   const fetchOpnames = async () => {
     try {

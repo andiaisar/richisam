@@ -5,6 +5,39 @@ import { Users as UsersIcon, Search, Plus, RefreshCw, FileText, X, Key, Trash2, 
 import toast from 'react-hot-toast';
 import Pagination from '../components/Pagination';
 
+const PasswordField = ({ id, label, value, onChange }) => {
+  const [visible, setVisible] = useState(false);
+  const action = visible ? 'Sembunyikan password' : 'Tampilkan password';
+
+  return (
+    <div>
+      <label htmlFor={id} className="block text-sm font-medium text-ink mb-1">{label}</label>
+      <div className="relative">
+        <input
+          id={id}
+          required
+          minLength={6}
+          autoComplete="new-password"
+          type={visible ? 'text' : 'password'}
+          value={value}
+          onChange={onChange}
+          className="w-full pl-4 pr-11 py-2 bg-white border border-line rounded-lg text-sm focus:outline-none focus:border-richisam-orange"
+          placeholder="Minimal 6 karakter"
+        />
+        <button
+          type="button"
+          aria-label={action}
+          title={action}
+          onClick={() => setVisible(previous => !previous)}
+          className="absolute inset-y-0 right-0 flex w-10 items-center justify-center rounded-lg text-muted hover:text-ink focus-visible:ring-2 focus-visible:ring-richisam-orange cursor-pointer"
+        >
+          {visible ? <EyeOff size={16} /> : <Eye size={16} />}
+        </button>
+      </div>
+    </div>
+  );
+};
+
 const Users = () => {
   const { user } = useAuthStore();
   const [users, setUsers] = useState([]);
@@ -24,7 +57,6 @@ const Users = () => {
 
   const [formData, setFormData] = useState({ nama: '', username: '', password: '', role: 'STAF_CABANG', outlet_id: '', is_active: true });
   const [resetData, setResetData] = useState({ password: '' });
-  const [showResetPass, setShowResetPass] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
   const fetchUsers = async () => {
@@ -93,7 +125,6 @@ const Users = () => {
   const openResetModal = (user) => {
     setSelectedUser(user);
     setResetData({ password: '' });
-    setShowResetPass(false);
     setIsResetModalOpen(true);
   };
 
@@ -412,10 +443,12 @@ const Users = () => {
                 )}
               </div>
               {!selectedUser && (
-                <div>
-                  <label className="block text-sm font-medium text-ink mb-1">Password Awal</label>
-                  <input required minLength={6} type="password" value={formData.password} onChange={e => setFormData({...formData, password: e.target.value})} className="w-full px-4 py-2 bg-white border border-line rounded-lg text-sm focus:outline-none focus:border-richisam-orange" placeholder="Minimal 6 karakter" />
-                </div>
+                <PasswordField
+                  id="initial-password"
+                  label="Password Awal"
+                  value={formData.password}
+                  onChange={e => setFormData({ ...formData, password: e.target.value })}
+                />
               )}
               <div>
                 <label className="block text-sm font-medium text-ink mb-1">Peran (Role)</label>
@@ -503,26 +536,12 @@ const Users = () => {
               <p className="text-sm text-muted">
                 Atur ulang password untuk akun <strong>{selectedUser?.nama}</strong> (<span className="font-mono text-xs text-ink">{selectedUser?.username}</span>).
               </p>
-              <div>
-                <label className="block text-sm font-medium text-ink mb-1">Password Baru</label>
-                <div className="relative">
-                  <input 
-                    required 
-                    type={showResetPass ? 'text' : 'password'} 
-                    value={resetData.password} 
-                    onChange={e => setResetData({password: e.target.value})} 
-                    className="w-full px-4 py-2 bg-white border border-line rounded-lg text-sm focus:outline-none focus:border-richisam-orange pr-10" 
-                    placeholder="Minimal 6 karakter" 
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowResetPass(!showResetPass)}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-muted hover:text-ink cursor-pointer"
-                  >
-                    {showResetPass ? <EyeOff size={16} /> : <Eye size={16} />}
-                  </button>
-                </div>
-              </div>
+              <PasswordField
+                id="reset-password"
+                label="Password Baru"
+                value={resetData.password}
+                onChange={e => setResetData({ password: e.target.value })}
+              />
               <div className="pt-4 border-t border-line flex justify-end gap-3">
                 <button type="button" onClick={() => setIsResetModalOpen(false)} className="px-4 py-2 text-sm font-medium text-muted hover:text-ink cursor-pointer">Batal</button>
                 <button type="submit" disabled={submitting} className="px-4 py-2 text-sm font-bold bg-richisam-orange text-white rounded-lg hover:bg-[#d9530a] disabled:opacity-50 cursor-pointer">

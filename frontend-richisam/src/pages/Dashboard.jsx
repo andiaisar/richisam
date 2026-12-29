@@ -2,7 +2,6 @@ import { useEffect, useState } from 'react';
 import axiosClient from '../api/axiosClient';
 import {
   TrendingDown,
-  AlertCircle,
   Package,
   Store,
   ArrowRight,
@@ -17,15 +16,14 @@ import {
   Plus,
   ExternalLink,
   Filter,
-  UserCheck,
   RotateCcw,
   ClipboardCheck,
-  Wrench
 } from 'lucide-react';
 import useAuthStore from '../store/useAuthStore';
 import { isCentralKitchenStaff } from '../utils/outlet';
 import useThemeStore from '../store/useThemeStore';
 import { Link, useNavigate } from 'react-router-dom';
+import DashboardFilter from '../components/DashboardFilter';
 import VisualChartsSection from '../components/VisualChartsSection';
 
 const MONTH_NAMES_ID = [
@@ -175,11 +173,6 @@ const Dashboard = () => {
       : `Dashboard ${resolvedUserOutletName} — ${user?.nama || 'Staf Cabang'}`;
 
   const selectedOutletObj = outlets.find((o) => String(o.id) === String(selectedOutletId));
-  const activeScopeLabel = selectedOutletObj
-    ? selectedOutletObj.nama
-    : isExecutive
-    ? 'Semua Unit (Konsolidasi Pusat & Cabang)'
-    : resolvedUserOutletName || roleDisplay;
 
   const activeMonthNum = stats?.active_period?.bulan || (new Date().getMonth() + 1);
   const activeYearNum = stats?.active_period?.tahun || new Date().getFullYear();
@@ -193,7 +186,6 @@ const Dashboard = () => {
   const nilaiPemakaianBulanIni = stats?.nilai_pemakaian_bulan_ini || 0;
   const totalMasukBulanIni = stats?.total_masuk_bulan_ini || 0;
   const totalKeluarBulanIni = stats?.total_keluar_bulan_ini || 0;
-  const assetStats = stats?.assets || { total_unit: 0, total_baik: 0, total_rusak: 0, total_jenis: 0 };
   const reqSummary = stats?.requests_summary || {
     total_aktif: recentRequests.filter((r) => ['DIAJUKAN', 'DIPROSES', 'DIKIRIM'].includes(r.status)).length,
     total_diajukan: recentRequests.filter((r) => r.status === 'DIAJUKAN').length,
@@ -223,54 +215,36 @@ const Dashboard = () => {
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5">
-            {/* Filter Periode Bulan */}
-            <div className="flex items-center gap-2 bg-[#140F0D] border border-[#2D241E] px-3 py-2 rounded-xl">
-              <CalendarClock size={14} className="text-[#FFCE00] shrink-0" />
-              <select
-                value={selectedPeriod}
-                onChange={(e) => setSelectedPeriod(e.target.value)}
-                className="bg-transparent text-xs font-bold text-white focus:outline-none cursor-pointer pr-1"
-                aria-label="Filter Periode Bulan di Dashboard"
-              >
-                <option value="" className="bg-[#1A1412] text-white">
-                  Periode Aktif ({activePeriodLabel})
-                </option>
-                <option value="2026-11" className="bg-[#1A1412] text-white">November 2026</option>
-                <option value="2026-10" className="bg-[#1A1412] text-white">Oktober 2026</option>
-                <option value="2026-09" className="bg-[#1A1412] text-white">September 2026</option>
-              </select>
-            </div>
+          <div className="flex min-w-0 flex-wrap items-center gap-2.5">
+            <DashboardFilter
+              label="Filter periode"
+              icon={<CalendarClock size={16} className="shrink-0 text-[#FFCE00]" />}
+              value={selectedPeriod}
+              onChange={setSelectedPeriod}
+              options={[
+                { value: '', label: `Periode Aktif (${activePeriodLabel})` },
+                { value: '2026-11', label: 'November 2026' },
+                { value: '2026-10', label: 'Oktober 2026' },
+                { value: '2026-09', label: 'September 2026' },
+              ]}
+            />
 
             {isExecutive && (
-              <div className="flex items-center gap-2 bg-[#140F0D] border border-[#2D241E] px-3 py-2 rounded-xl">
-                <Filter size={14} className="text-[#F9610D] shrink-0" />
-                <select
-                  value={selectedOutletId}
-                  onChange={(e) => setSelectedOutletId(e.target.value)}
-                  className="bg-transparent text-xs font-bold text-white focus:outline-none cursor-pointer pr-1"
-                  aria-label="Filter Unit atau Cabang di Dashboard"
-                >
-                  <option value="" className="bg-[#1A1412] text-white">
-                    Semua Unit (Konsolidasi)
-                  </option>
-                  {outlets.map((o) => (
-                    <option key={o.id} value={String(o.id)} className="bg-[#1A1412] text-white">
-                      {o.nama} ({o.tipe === 'PUSAT' ? 'Pusat/CK' : 'Cabang'})
-                    </option>
-                  ))}
-                </select>
-                {selectedOutletId && (
-                  <button
-                    type="button"
-                    onClick={() => setSelectedOutletId('')}
-                    title="Reset ke Semua Unit"
-                    className="p-1 rounded-lg bg-[#221B17] hover:bg-[#2D241E] text-stone-300 hover:text-white transition-colors cursor-pointer"
-                  >
-                    <RotateCcw size={12} />
-                  </button>
-                )}
-              </div>
+              <DashboardFilter
+                label="Filter unit atau cabang"
+                icon={<Filter size={16} className="shrink-0 text-richisam-orange" />}
+                value={selectedOutletId}
+                onChange={setSelectedOutletId}
+                resetLabel="Reset ke Semua Unit"
+                options={[
+                  { value: '', label: 'Semua Unit (Konsolidasi)' },
+                  ...outlets.map(o => ({
+                    value: String(o.id),
+                    label: o.nama,
+                    detail: o.tipe === 'PUSAT' ? 'Pusat/CK' : 'Cabang',
+                  })),
+                ]}
+              />
             )}
 
             {isExecutive && (

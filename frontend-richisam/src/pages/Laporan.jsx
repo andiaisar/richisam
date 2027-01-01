@@ -1,12 +1,12 @@
 import { useReportFilters } from '../utils/reportFilters';
 import { calendarDate, monthName } from '../utils/calendar';
-import MonthPicker from '../components/MonthPicker';
+import MonthPicker, { DatePicker } from '../components/MonthPicker';
+import DashboardFilter from '../components/DashboardFilter';
 import { useState, useEffect } from 'react';
 import axiosClient from '../api/axiosClient';
 import {
   FileBarChart,
   Download,
-  Calendar,
   Store,
   Table2,
   FileSpreadsheet,
@@ -97,6 +97,10 @@ const Laporan = () => {
       toast.error('Pilih rentang tanggal terlebih dahulu');
       return;
     }
+    if (startDate > endDate) {
+      toast.error('Tanggal akhir tidak boleh mendahului tanggal mulai.');
+      return;
+    }
     try {
       setCustomLoading(true);
       const targetOutlet = isBranchLocked ? defaultLockedOutlet : selectedOutlet;
@@ -105,17 +109,24 @@ const Laporan = () => {
         responseType: 'blob',
       });
 
-      const blob = res instanceof Blob ? res : new Blob([res?.data || res]);
+      const blob = res;
+      if (!(blob instanceof Blob) || !blob.size || !blob.type.includes('spreadsheetml.sheet')) {
+        throw new Error('Format Excel tidak valid');
+      }
       const url = window.URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
-      link.setAttribute('download', `Laporan_Mutasi_${startDate}_to_${endDate}.xlsx`);
+      const unit = targetOutlet ? selectedOutletName.replace(/[^a-zA-Z0-9-]+/g, '_') : 'Semua_Unit_Aktif';
+      link.download = `Laporan_Mutasi_${unit}_${startDate}_sampai_${endDate}.xlsx`;
       document.body.appendChild(link);
       link.click();
-      link.parentNode.removeChild(link);
-      toast.success('Laporan rentang tanggal berhasil diunduh');
-    } catch {
-      toast.error('Gagal mengunduh laporan rentang tanggal');
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      toast.success('Unduhan laporan mutasi dimulai.');
+    } catch (error) {
+      toast.error(error.response?.status === 422
+        ? 'Tidak ada mutasi untuk cabang dan rentang tanggal ini.'
+        : 'Gagal mengunduh laporan rentang tanggal. Periksa pilihan cabang dan tanggal.');
     } finally {
       setCustomLoading(false);
     }
@@ -189,11 +200,21 @@ const Laporan = () => {
   });
 
   const paginatedItems = filteredItems.slice((currentPage - 1) * pageSize, currentPage * pageSize);
+  const outletOptions = [
+    { value: '', label: 'Seluruh Cabang (Konsolidasi)' },
+    ...outlets.map(outlet => ({
+      value: String(outlet.id),
+      label: outlet.nama,
+      detail: outlet.is_active === false ? 'Nonaktif' : undefined,
+    })),
+  ];
+  const selectedOption = outletOptions.find(option => option.value === selectedOutlet);
   const selectedOutletName = isBranchLocked
     ? (user?.outlet_name || 'Cabang Aktif')
-    : (selectedOutlet
-        ? (outlets.find(o => String(o.id) === String(selectedOutlet))?.nama || 'Cabang Terpilih')
-        : 'Seluruh Cabang (Konsolidasi)');
+    : selectedOption?.label || branches.find(o => String(o.id) === selectedOutlet)?.nama || 'Cabang Terpilih';
+  if (selectedOutlet && !selectedOption) {
+    outletOptions.push({ value: selectedOutlet, label: selectedOutletName });
+  }
 
   return (
     <div className="space-y-6 animate-fade-in max-w-7xl mx-auto pb-12 text-white">
@@ -210,36 +231,28 @@ const Laporan = () => {
         </div>
 
         {/* Filter Bar: Cabang, Bulan, Tahun */}
-        <div className="flex flex-wrap items-center gap-3">
-          {!isBranchLocked && (
-            <div className="flex items-center gap-2 bg-[#120E0C] border border-[#2D241E] rounded-xl px-3.5 py-2">
-              <Store size={14} className="text-[#F9610D]" />
-              <select
+        <div className="flex min-w-0 items-end gap-2.5 sm:shrink-0">
+          <div className="flex min-w-0 flex-1 flex-col gap-2.5 sm:flex-none">
+            {!isBranchLocked && (
+              <DashboardFilter
+                label="Filter unit atau cabang"
+                icon={<Store size={16} className="shrink-0 text-richisam-orange" />}
                 value={selectedOutlet}
-                onChange={(e) => chooseOutlet(e.target.value)}
-                className="bg-transparent text-xs sm:text-sm font-semibold text-white focus:outline-none cursor-pointer"
-              >
-                <option value="" className="bg-[#140F0D]">Seluruh Cabang (Konsolidasi)</option>
-                {selectedOutlet && !outlets.some(o => String(o.id) === selectedOutlet) && (
-                  <option value={selectedOutlet}>{recapData?.branches?.find(o => String(o.id) === selectedOutlet)?.nama || 'Cabang terpilih'}</option>
-                )}
-                {outlets.map(o => (
-                  <option key={o.id} value={o.id} className="bg-[#140F0D]">{o.nama}</option>
-                ))}
-              </select>
-            </div>
-          )}
-
-          <MonthPicker
-            value={period}
-            onChange={choosePeriod}
-            latest={recapData?.latest_period}
-            periods={recapData?.periods}
-            loading={recapLoading}
-          />
+                onChange={chooseOutlet}
+                options={outletOptions}
+              />
+            )}
+            <MonthPicker
+              value={period}
+              onChange={choosePeriod}
+              latest={recapData?.latest_period}
+              periods={recapData?.periods}
+              loading={recapLoading}
+            />
+          </div>
           <button
             onClick={() => setRefresh(v => v + 1)}
-            className="p-2.5 bg-[#120E0C] border border-[#2D241E] hover:border-stone-500 rounded-xl text-stone-300 hover:text-white transition-all cursor-pointer"
+            className="grid size-10 shrink-0 place-items-center rounded-full border border-line bg-cream text-muted hover:border-richisam-orange/60 hover:text-ink transition-colors cursor-pointer"
             title="Segarkan Rekap Bulanan"
           >
             <RefreshCw size={15} className={recapLoading ? 'animate-spin text-[#F9610D]' : ''} />
@@ -601,7 +614,8 @@ const Laporan = () => {
                   Ekspor Mutasi Rentang Tanggal (.xlsx)
                 </h3>
                 <p className="text-xs text-stone-400 mt-1 leading-relaxed">
-                  Unduh rekap pergerakan mutasi stok berdasarkan rentang tanggal mulai dan akhir tertentu.
+                  Rekap per produk untuk <strong className="text-ink">{selectedOutlet ? selectedOutletName : 'semua unit aktif, termasuk CK'}</strong>.
+                  {' '}Kedua tanggal ikut dihitung. Rentang boleh lintas bulan.
                 </p>
               </div>
               <div className="p-3 bg-[#FFCE00]/10 rounded-2xl text-[#FFCE00] border border-[#FFCE00]/20 shrink-0">
@@ -610,35 +624,25 @@ const Laporan = () => {
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-bold text-stone-300 mb-1.5 flex items-center gap-1.5">
-                  <Calendar size={13} className="text-[#FFCE00]" /> Tanggal Mulai
-                </label>
-                <input
-                  type="date"
-                  value={startDate}
-                  onChange={(e) => setStartDate(e.target.value)}
-                  className="w-full bg-[#120E0C] border border-[#2D241E] rounded-xl px-3.5 py-2.5 text-xs text-white font-medium focus:outline-none focus:border-[#FFCE00]"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-stone-300 mb-1.5 flex items-center gap-1.5">
-                  <Calendar size={13} className="text-[#FFCE00]" /> Tanggal Akhir
-                </label>
-                <input
-                  type="date"
-                  value={endDate}
-                  onChange={(e) => setEndDate(e.target.value)}
-                  className="w-full bg-[#120E0C] border border-[#2D241E] rounded-xl px-3.5 py-2.5 text-xs text-white font-medium focus:outline-none focus:border-[#FFCE00]"
-                />
-              </div>
+              <DatePicker
+                label="Tanggal Mulai" value={startDate} other={endDate} period={selectedPeriod}
+                mutationDays={failed ? {} : recapData?.mutation_days} loading={recapLoading}
+                onChange={date => {
+                  setStartDate(date);
+                  if (endDate && date > endDate) setEndDate('');
+                }}
+              />
+              <DatePicker
+                label="Tanggal Akhir" value={endDate} other={startDate} min={startDate} period={selectedPeriod}
+                mutationDays={failed ? {} : recapData?.mutation_days} loading={recapLoading}
+                onChange={setEndDate}
+              />
             </div>
           </div>
 
           <button
             onClick={handleCustomExport}
-            disabled={customLoading}
+            disabled={customLoading || !startDate || !endDate || startDate > endDate}
             className="w-full flex items-center justify-center gap-2 px-5 py-3.5 bg-[#251D18] hover:bg-[#342720] border border-[#3E3027] hover:border-[#FFCE00]/60 text-white rounded-2xl font-black text-xs sm:text-sm transition-all shadow-lg mt-6 cursor-pointer disabled:opacity-50"
           >
             {customLoading ? (

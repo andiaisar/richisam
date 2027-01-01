@@ -10,6 +10,7 @@ class ReportService {
       SELECT 
         o.nama AS outlet_name,
         p.nama AS product_name,
+        p.kode AS product_code, p.satuan,
         (
           SELECT m_awal.saw 
           FROM stock_mutations m_awal 
@@ -30,7 +31,7 @@ class ReportService {
       JOIN stock_mutations m ON p.id = m.product_id
       JOIN outlets o ON m.outlet_id = o.id
       WHERE m.tanggal >= $1::date AND m.tanggal <= $2::date
-        AND ($3::int IS NULL OR m.outlet_id = $3::int)
+        AND (($3::int IS NULL AND o.is_active) OR m.outlet_id = $3)
       GROUP BY o.id, o.nama, p.id, p.nama
       ORDER BY o.nama ASC, p.nama ASC;
     `;
@@ -284,10 +285,11 @@ class ReportService {
   static async getMonthlyRecap(outlet_id, bulan, tahun) {
     // Ketersediaan mengikuti unit, terlepas dari bulan yang sedang ditinjau.
     const history = await pool.query(
-      `SELECT DISTINCT to_char(m.tanggal, 'YYYY-MM') AS periode
+      `SELECT to_char(m.tanggal, 'YYYY-MM') AS periode,
+              array_agg(DISTINCT EXTRACT(DAY FROM m.tanggal)::int) AS hari
        FROM stock_mutations m JOIN outlets o ON o.id = m.outlet_id
        WHERE ($1::int IS NULL AND o.is_active) OR m.outlet_id = $1
-       ORDER BY periode DESC`, [outlet_id]
+       GROUP BY 1 ORDER BY periode DESC`, [outlet_id]
     );
     const periods = history.rows.map(row => row.periode);
     const latest = periods[0] || calendarDate().slice(0, 7);
@@ -449,6 +451,7 @@ class ReportService {
 
     return {
       periods,
+      mutation_days: Object.fromEntries(history.rows.map(row => [row.periode, row.hari])),
       latest_period: latest,
       summary,
       branches,
@@ -458,34 +461,51 @@ class ReportService {
 
   static async exportMutationsExcel(outlet_id, start_date, end_date) {
     const data = await this.getMutationsReport(outlet_id, start_date, end_date);
-    
+    if (!data.length) return null;
+
     const workbook = new ExcelJS.Workbook();
     workbook.creator = 'Sistem Inventaris Richisam';
-    const worksheet = workbook.addWorksheet('Laporan Mutasi');
+    workbook.title = `Mutasi stok ${start_date} s.d. ${end_date}`;
+    const worksheet = workbook.addWorksheet('Laporan Mutasi', {
+      views: [{ state: 'frozen', ySplit: 1 }],
+      pageSetup: { orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0, printTitlesRow: '1:1' },
+      headerFooter: { oddHeader: `&L${workbook.title}&RRichiStock`, oddFooter: '&R&P / &N' },
+    });
 
     worksheet.columns = [
-      { header: 'No', key: 'no', width: 5 },
-      { header: 'Cabang', key: 'outlet_name', width: 25 },
-      { header: 'Produk', key: 'product_name', width: 30 },
-      { header: 'SAW (Stok Awal)', key: 'saw_awal', width: 15 },
-      { header: 'Total Masuk', key: 'total_masuk', width: 15 },
-      { header: 'Total Keluar', key: 'total_keluar', width: 15 },
-      { header: 'SAK (Stok Akhir)', key: 'sak_akhir', width: 15 },
+      { header: 'No', key: 'no', width: 8 },
+      { header: 'Cabang', key: 'outlet_name', width: 30 },
+      { header: 'Produk', key: 'product_name', width: 34 },
+      { header: 'SAW (Stok Awal)', key: 'saw_awal', width: 21 },
+      { header: 'Total Masuk', key: 'total_masuk', width: 18 },
+      { header: 'Total Keluar', key: 'total_keluar', width: 18 },
+      { header: 'SAK (Stok Akhir)', key: 'sak_akhir', width: 21 },
+      { header: 'Satuan', key: 'satuan', width: 14 },
+      { header: 'Kode Produk', key: 'product_code', width: 18 },
     ];
 
     data.forEach((row, index) => {
       worksheet.addRow({
+        ...row,
         no: index + 1,
-        ...row
+        // SUM(integer) di PostgreSQL menghasilkan bigint yang dibaca pg sebagai teks.
+        total_masuk: Number(row.total_masuk),
+        total_keluar: Number(row.total_keluar),
       });
     });
 
-    // Style the header
-    worksheet.getRow(1).font = { bold: true };
-    worksheet.getRow(1).alignment = { horizontal: 'center' };
-
-    const buffer = await workbook.xlsx.writeBuffer();
-    return buffer;
+    for (const key of ['saw_awal', 'total_masuk', 'total_keluar', 'sak_akhir']) {
+      worksheet.getColumn(key).numFmt = '#,##0';
+    }
+    worksheet.autoFilter = `A1:I${worksheet.rowCount}`;
+    const header = worksheet.getRow(1);
+    header.height = 26;
+    header.font = { bold: true, color: { argb: 'FFFFFFFF' } };
+    header.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF9A390D' } };
+    header.alignment = { horizontal: 'center', vertical: 'middle' };
+    worksheet.getCell('B1').note = workbook.title + ' (tanggal operasional, kedua tanggal termasuk).';
+    worksheet.getCell('F1').note = 'Seluruh barang keluar fisik, termasuk pemakaian, distribusi, dan barang rusak.';
+    return workbook.xlsx.writeBuffer();
   }
 
   static async exportMonthlyExcel(outlet_id, bulan, tahun) {

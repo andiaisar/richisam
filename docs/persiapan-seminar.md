@@ -14,6 +14,13 @@ Untuk demo WMA, buka **Analitik & Prediksi → Prediksi Kebutuhan** sebagai Owne
 
 Salinan `richisam_simulasi` memuat contoh stok awal, batas minimum, dan 7.320 baris mutasi untuk 10 produk di CK, Hamzy, Skarda, dan BTP. Jumlah keluar CK mencakup pengiriman ke cabang. Gunakan filter satu cabang saat menjelaskan pemakaian cabang tersebut. Sebutkan bahwa data ini simulasi saat menampilkan grafik atau membagikan laporan.
 
+## Demo ekspor mutasi rentang tanggal
+
+1. Sebagai Owner, buka **Rekap Bulanan & Laporan**, pilih **Richisam Chicken Hamzy**, lalu buka **Ekspor Mutasi Rentang Tanggal (.xlsx)**. Opsi gabungan mencakup semua unit aktif termasuk CK. Untuk meninjau riwayat cabang nonaktif, pilih cabang tersebut secara langsung.
+2. Pilih **30 November 2026** sampai **1 Desember 2026**. Klik nama bulan untuk berpindah bulan atau tahun. Titik hijau menandai hari dengan mutasi. Kedua tanggal operasional ikut dihitung meskipun periode rekap di atas hanya satu bulan.
+3. Klik **Unduh Excel Rentang Tanggal**. Lembar **Laporan Mutasi** berisi satu baris per pasangan cabang dan produk yang memiliki catatan. Untuk data simulasi ini, 60 catatan menjadi 10 baris.
+4. Periksa ayam marinasi. Stok awal shift pertama 3 ekor, masuk 26, keluar 20, dan stok akhir shift terakhir 9 ekor. **Total Keluar** mencakup semua barang keluar fisik termasuk pengiriman internal dan barang rusak. Gunakan nilai pemakaian pada rekap bulanan untuk membahas konsumsi cabang.
+
 Untuk berganti mode, hentikan server dengan Ctrl+C lalu jalankan salah satu perintah berikut dan login kembali.
 
 - `bash lokal.sh --asli` membuka data lokal asli.

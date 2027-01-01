@@ -64,13 +64,27 @@ exports.getMonthlyRecap = async (req, res) => {
   }
 };
 
+const validDate = value => {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value) || value.startsWith('0000')) return false;
+  const date = new Date(value + 'T00:00:00Z');
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
+};
+
 exports.exportMutationsExcel = async (req, res) => {
   try {
     const { start_date, end_date } = req.query;
-    if (!start_date || !end_date) return res.status(400).json({ success: false, message: 'start_date dan end_date diperlukan' });
-
-    const outlet_id = req.query.outlet_id || req.body?.outlet_id || (req.user?.role === 'STAF_CABANG' ? req.user.outlet_id : null);
-    const buffer = await ReportService.exportMutationsExcel(outlet_id ? parseInt(outlet_id) : null, start_date, end_date);
+    if (!validDate(start_date) || !validDate(end_date) || start_date > end_date) {
+      return res.status(400).json({ success: false, message: 'Rentang tanggal tidak valid. Periksa tanggal mulai dan akhir.' });
+    }
+    const outlet_id = req.user?.role === 'STAF_CABANG' ? req.user.outlet_id : req.query.outlet_id;
+    if (outlet_id != null && (!['string', 'number'].includes(typeof outlet_id) ||
+        !/^[1-9]\d*$/.test(outlet_id) || Number(outlet_id) > 2147483647)) {
+      return res.status(400).json({ success: false, message: 'ID cabang tidak valid.' });
+    }
+    const buffer = await ReportService.exportMutationsExcel(outlet_id ? Number(outlet_id) : null, start_date, end_date);
+    if (!buffer) {
+      return res.status(422).json({ success: false, message: 'Tidak ada mutasi untuk cabang dan rentang tanggal ini.' });
+    }
 
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     res.setHeader('Content-Disposition', `attachment; filename="Laporan_Mutasi_${start_date}_sampai_${end_date}.xlsx"`);

@@ -1,4 +1,5 @@
 const { classifiedMovements } = require('./movementSql');
+const { calendarDate } = require('../utils/shiftClock');
 const pool = require('../config/db');
 const ExcelJS = require('exceljs');
 const OpnameService = require('./opnameService');
@@ -281,16 +282,18 @@ class ReportService {
   }
 
   static async getMonthlyRecap(outlet_id, bulan, tahun) {
-    if (!bulan || !tahun) {
-      const latest = await pool.query(
-        `SELECT COALESCE(MAX(m.tanggal), CURRENT_DATE) AS tanggal
-         FROM stock_mutations m JOIN outlets o ON o.id = m.outlet_id
-         WHERE ($1::int IS NULL AND o.is_active) OR m.outlet_id = $1`, [outlet_id]
-      );
-      const [year, month] = latest.rows[0].tanggal.split('-').map(Number);
-      bulan ||= month;
-      tahun ||= year;
-    }
+    // Ketersediaan mengikuti unit, terlepas dari bulan yang sedang ditinjau.
+    const history = await pool.query(
+      `SELECT DISTINCT to_char(m.tanggal, 'YYYY-MM') AS periode
+       FROM stock_mutations m JOIN outlets o ON o.id = m.outlet_id
+       WHERE ($1::int IS NULL AND o.is_active) OR m.outlet_id = $1
+       ORDER BY periode DESC`, [outlet_id]
+    );
+    const periods = history.rows.map(row => row.periode);
+    const latest = periods[0] || calendarDate().slice(0, 7);
+    const [year, month] = latest.split('-').map(Number);
+    bulan ||= month;
+    tahun ||= year;
     await OpnameService.syncOpnameSnapshots();
     // Lengkapi harga_snapshot yang masih kosong (data lama). Harga yang sudah terekam
     // tidak ditimpa agar nilai historis tidak berubah ketika harga master diperbarui.
@@ -445,6 +448,8 @@ class ReportService {
     };
 
     return {
+      periods,
+      latest_period: latest,
       summary,
       branches,
       items

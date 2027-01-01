@@ -639,6 +639,7 @@ describe('Pengujian Menyeluruh Seluruh Fitur & Keamanan RichiStock', () => {
 
     it('Rekap Bulanan (getMonthlyRecap) menghitung ringkasan barang dan performa cabang secara akurat', async () => {
       pool.query
+        .mockResolvedValueOnce({ rows: [{ periode: '2026-12' }, { periode: '2026-10' }] })
         .mockResolvedValueOnce({}) // syncOpnameSnapshots: harga_snapshot
         .mockResolvedValueOnce({}) // syncOpnameSnapshots: qty_sistem/fisik
         .mockResolvedValueOnce({}) // sync stock_mutations harga_snapshot
@@ -674,6 +675,7 @@ describe('Pengujian Menyeluruh Seluruh Fitur & Keamanan RichiStock', () => {
         }); // branchRecapRes
 
       const recap = await ReportService.getMonthlyRecap(2, 10, 2026);
+      expect(recap).toMatchObject({ latest_period: '2026-12', periods: ['2026-12', '2026-10'], summary: { bulan: 10, tahun: 2026 } });
       expect(recap.summary.total_unit_masuk).toBe(10);
       expect(recap.summary.total_unit_keluar).toBe(15);
       expect(recap.summary.total_nilai_persediaan).toBe(15 * 18000);

@@ -16,3 +16,13 @@ export function operationalShift(now = new Date()) {
     shift: hour < 6 || hour >= 22 ? 'MIDNIGHT' : hour < 14 ? 'PAGI' : 'SORE',
   };
 }
+
+export const monthNames = [
+  'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
+  'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember',
+];
+
+export function monthName(period) {
+  const [year, month] = period.split('-');
+  return `${monthNames[Number(month) - 1]} ${year}`;
+}

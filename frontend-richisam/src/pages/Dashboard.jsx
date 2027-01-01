@@ -1,5 +1,6 @@
 import { reportQuery, useReportFilters } from '../utils/reportFilters';
-import { calendarDate } from '../utils/calendar';
+import { calendarDate, monthName } from '../utils/calendar';
+import MonthPicker from '../components/MonthPicker';
 import { useEffect, useState } from 'react';
 import axiosClient from '../api/axiosClient';
 import {
@@ -27,22 +28,6 @@ import useThemeStore from '../store/useThemeStore';
 import { Link, useNavigate } from 'react-router-dom';
 import DashboardFilter from '../components/DashboardFilter';
 import VisualChartsSection from '../components/VisualChartsSection';
-
-const MONTH_NAMES_ID = [
-  '',
-  'Januari',
-  'Februari',
-  'Maret',
-  'April',
-  'Mei',
-  'Juni',
-  'Juli',
-  'Agustus',
-  'September',
-  'Oktober',
-  'November',
-  'Desember'
-];
 
 const Dashboard = () => {
   const { user, updateUser } = useAuthStore();
@@ -186,24 +171,11 @@ const Dashboard = () => {
 
   const selectedOutletObj = outlets.find((o) => String(o.id) === String(selectedOutletId));
 
-  const now = calendarDate();
-  const [year, month] = now.split('-').map(Number);
-  const latest = stats.latest_period || now.slice(0, 7);
+  const latest = stats.latest_period || calendarDate().slice(0, 7);
   const chartPeriod = selectedPeriod || latest;
-  const periodLabel = value => {
-    const [y, m] = value.split('-');
-    return `${MONTH_NAMES_ID[Number(m)]} ${y}`;
-  };
-  const activePeriodLabel = periodLabel(chartPeriod);
+  const activePeriodLabel = monthName(chartPeriod);
   const reportLink = `/laporan?${reportQuery(chartPeriod, selectedOutletId)}`;
   const isDistribution = isCKAccount || selectedOutletObj?.tipe === 'PUSAT';
-  // Tawarkan 12 bulan terakhir serta seluruh bulan yang memiliki mutasi.
-  const recent = Array.from({ length: 12 }, (_, i) =>
-    new Date(Date.UTC(year, month - 1 - i, 1)).toISOString().slice(0, 7)
-  );
-  const periods = [...new Set([...recent, ...(stats.periods || []), selectedPeriod])]
-    .filter(Boolean).sort().reverse();
-
   const totalProduk = stats?.total_produk || 0;
   const totalCabang = stats?.total_cabang || 0;
   const stokMenipis = stats?.total_stok_menipis || 0;
@@ -241,15 +213,12 @@ const Dashboard = () => {
           </div>
 
           <div className="flex min-w-0 flex-wrap items-center gap-2.5">
-            <DashboardFilter
-              label="Filter periode"
-              icon={<CalendarClock size={16} className="shrink-0 text-[#FFCE00]" />}
+            <MonthPicker
               value={selectedPeriod}
               onChange={setSelectedPeriod}
-              options={[
-                { value: '', label: `Periode Aktif (${periodLabel(latest)})` },
-                ...periods.map(value => ({ value, label: periodLabel(value) })),
-              ]}
+              latest={latest}
+              periods={stats.periods}
+              loading={loading}
             />
 
             {isExecutive && (
@@ -289,6 +258,11 @@ const Dashboard = () => {
           </div>
         </div>
 
+        {!loading && !stats.periods?.includes(chartPeriod) && (
+          <p role="status" className="mt-4 rounded-xl bg-cream px-4 py-3 text-sm text-muted">
+            Belum ada data transaksi pada periode ini. Valuasi persediaan tetap menunjukkan stok terkini.
+          </p>
+        )}
         <div className="pt-6 grid grid-cols-2 md:grid-cols-4 gap-6">
           <div>
             <p className="text-xs font-semibold text-stone-400">Valuasi Persediaan Aktif</p>

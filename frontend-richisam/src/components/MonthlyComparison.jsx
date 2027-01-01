@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
 import axiosClient from '../api/axiosClient';
+import { calendarDate, monthName } from '../utils/calendar';
+import MonthPicker from './MonthPicker';
 
-const monthFormat = new Intl.DateTimeFormat('id-ID', { month: 'long', year: 'numeric', timeZone: 'UTC' });
-const monthName = period => monthFormat.format(new Date(period + '-01T00:00:00Z'));
 const rupiah = value => 'Rp ' + value.toLocaleString('id-ID');
 
 function monthRange(data, end, length) {
@@ -57,8 +57,8 @@ export default function MonthlyComparison({ outletId, isCK }) {
     return () => controller.abort();
   }, [outletId, refresh]);
 
-  const end = data?.some(row => row.periode === endMonth) ? endMonth : data?.[0]?.periode;
-  const rows = end ? monthRange(data, end, length) : [];
+  const end = endMonth || data?.[0]?.periode || calendarDate().slice(0, 7);
+  const rows = data ? monthRange(data, end, length) : [];
   const current = rows.at(-1);
   const previous = rows.at(-2);
   const max = Math.max(0, ...rows.map(row => row.nilai ?? 0));
@@ -83,15 +83,13 @@ export default function MonthlyComparison({ outletId, isCK }) {
               </button>
             ))}
           </div>
-          {end && (
-            <label className="flex items-center gap-2 text-muted">
-              Hingga
-              <select className="bg-white text-ink font-semibold border border-line rounded-xl px-3 py-2"
-                value={end} onChange={e => setEndMonth(e.target.value)}>
-                {data.map(row => <option key={row.periode} value={row.periode}>{monthName(row.periode)}</option>)}
-              </select>
-            </label>
-          )}
+          <MonthPicker
+            until
+            value={endMonth}
+            onChange={setEndMonth}
+            periods={data?.map(row => row.periode)}
+            loading={!data && !failed}
+          />
           <button type="button" aria-label="Muat ulang perbandingan" title="Muat ulang perbandingan"
             className="p-2.5 rounded-xl border border-line text-muted hover:text-ink"
             onClick={() => setRefresh(n => n + 1)}>
@@ -102,21 +100,28 @@ export default function MonthlyComparison({ outletId, isCK }) {
 
       {failed ? <p role="alert">Perbandingan gagal dimuat. Silakan muat ulang.</p>
         : !data ? <p role="status">Memuat data bulanan…</p>
-          : !end ? <p role="status">Belum ada mutasi untuk pilihan cabang ini.</p>
+          : !data.length ? <p role="status">Belum ada data transaksi pada periode ini. Cabang yang dipilih belum memiliki mutasi.</p>
             : (
               <>
-                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-cream border border-line px-5 py-4">
-                  <div>
-                    <div className="text-sm font-semibold text-muted">{monthName(end)}</div>
-                    <div className="text-2xl font-extrabold text-ink tabular-nums">{rupiah(current.nilai)}</div>
+                {current.nilai === null ? (
+                  <div role="status" className="rounded-xl bg-cream border border-line px-5 py-4 text-sm text-muted">
+                    <strong className="block text-ink">{monthName(end)}</strong>
+                    Belum ada data transaksi pada periode ini.
                   </div>
-                  <div className="text-sm text-muted">
-                    <Change current={current} previous={previous} />
-                    {previous.nilai !== null && (previous.hari < previous.days || current.hari < current.days) && (
-                      <div className="mt-1">Perbandingan mencakup bulan dengan catatan sebagian hari.</div>
-                    )}
+                ) : (
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-cream border border-line px-5 py-4">
+                    <div>
+                      <div className="text-sm font-semibold text-muted">{monthName(end)}</div>
+                      <div className="text-2xl font-extrabold text-ink tabular-nums">{rupiah(current.nilai)}</div>
+                    </div>
+                    <div className="text-sm text-muted">
+                      <Change current={current} previous={previous} />
+                      {previous.nilai !== null && (previous.hari < previous.days || current.hari < current.days) && (
+                        <div className="mt-1">Perbandingan mencakup bulan dengan catatan sebagian hari.</div>
+                      )}
+                    </div>
                   </div>
-                </div>
+                )}
                 <figure aria-label={title + ' per bulan'}>
                   <ol className="space-y-5">
                     {rows.map(row => (

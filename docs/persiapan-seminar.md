@@ -2,7 +2,9 @@
 
 ## Data simulasi lokal
 
-Di laptop ini, `bash lokal.sh` mengingat mode terakhir. Periksa label **Data simulasi** di bagian atas halaman setelah login. Pilih **Desember 2026** atau **November 2026** di Dashboard untuk membandingkan tren. Pilihan bulan dan cabang ikut terbawa saat membuka Laporan. Pilih **Periode aktif** untuk kembali ke bulan mutasi terakhir unit tersebut.
+Di laptop ini, `bash lokal.sh` mengingat mode terakhir. Saat menjalankan aplikasi, pastikan terminal menampilkan **mode simulasi**. Buka kalender periode di Dashboard. Gunakan panah di samping tahun dan pilih **November 2026** atau **Desember 2026**. Pilihan bulan dan cabang ikut terbawa saat membuka Laporan.
+
+Warna oranye menunjukkan bulan pilihan. Titik hijau menandai bulan yang memiliki mutasi stok untuk unit yang dipilih. Bulan tanpa titik tetap bisa dibuka. Pilih **Kembali ke Periode Aktif** untuk mengikuti bulan mutasi terakhir unit tersebut.
 
 Untuk membandingkan bulan sebagai Owner, buka **Analitik & Prediksi (DSS) → Perbandingan Antarbulan**. Pilih **Seluruh Cabang (Konsolidasi)**, **3 bulan**, dan **Hingga Desember 2026**. Oktober belum memiliki data. Pada simulasi, pemakaian cabang naik dari Rp216.696.650 pada November menjadi Rp242.188.200 pada Desember, atau 11,76%. Angka ini membandingkan total bulanan untuk 30 dan 31 hari. Saat membandingkan bulan yang masih berjalan, periksa jumlah hari yang sudah tercatat.
 

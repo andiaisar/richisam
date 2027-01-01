@@ -1,5 +1,6 @@
 import { useReportFilters } from '../utils/reportFilters';
-import { calendarDate } from '../utils/calendar';
+import { calendarDate, monthName } from '../utils/calendar';
+import MonthPicker from '../components/MonthPicker';
 import { useState, useEffect } from 'react';
 import axiosClient from '../api/axiosClient';
 import {
@@ -20,11 +21,6 @@ import {
 import useAuthStore from '../store/useAuthStore';
 import toast from 'react-hot-toast';
 import Pagination from '../components/Pagination';
-
-const BULAN_NAMES = [
-  'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
-  'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'
-];
 
 const Laporan = () => {
   const { user } = useAuthStore();
@@ -85,13 +81,11 @@ const Laporan = () => {
     return () => controller.abort();
   }, [period, selectedOutlet, refresh]);
 
-  const [year, month] = calendarDate().split('-').map(Number);
-  const [tahun, bulan] = period
-    ? period.split('-').map(Number)
-    : [recapData?.summary.tahun ?? year, recapData?.summary.bulan ?? month];
-  const choosePeriod = (y, m) => {
+  const selectedPeriod = period || recapData?.latest_period || calendarDate().slice(0, 7);
+  const [tahun, bulan] = selectedPeriod.split('-').map(Number);
+  const choosePeriod = next => {
     setCurrentPage(1);
-    setPeriod(`${y}-${String(m).padStart(2, '0')}`);
+    setPeriod(next);
   };
   const chooseOutlet = id => {
     setCurrentPage(1);
@@ -236,41 +230,13 @@ const Laporan = () => {
             </div>
           )}
 
-          <div className="flex items-center gap-2 bg-[#120E0C] border border-[#2D241E] rounded-xl px-3.5 py-2">
-            <Calendar size={14} className="text-[#FFCE00]" />
-            <select
-              value={bulan}
-              onChange={(e) => choosePeriod(tahun, Number(e.target.value))}
-              className="bg-transparent text-xs sm:text-sm font-semibold text-white focus:outline-none cursor-pointer"
-            >
-              {BULAN_NAMES.map((name, idx) => (
-                <option key={idx + 1} value={idx + 1} className="bg-[#140F0D]">
-                  {name}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <input
-            type="number"
-            key={tahun}
-            aria-label="Tahun laporan"
-            defaultValue={tahun}
-            onChange={e => {
-              if (e.target.value && e.target.validity.valid) choosePeriod(Number(e.target.value), bulan);
-            }}
-            onBlur={e => { e.target.value = String(tahun); }}
-            min="2000"
-            max="2100"
-            className="w-24 bg-[#120E0C] border border-[#2D241E] rounded-xl px-3 py-2 text-xs sm:text-sm text-white font-semibold focus:outline-none focus:border-[#F9610D]"
+          <MonthPicker
+            value={period}
+            onChange={choosePeriod}
+            latest={recapData?.latest_period}
+            periods={recapData?.periods}
+            loading={recapLoading}
           />
-
-          {period && (
-            <button type="button" className="text-xs font-bold text-richisam-orange hover:underline"
-              onClick={() => { setPeriod(''); setCurrentPage(1); }}>
-              Periode aktif
-            </button>
-          )}
           <button
             onClick={() => setRefresh(v => v + 1)}
             className="p-2.5 bg-[#120E0C] border border-[#2D241E] hover:border-stone-500 rounded-xl text-stone-300 hover:text-white transition-all cursor-pointer"
@@ -281,6 +247,11 @@ const Laporan = () => {
         </div>
       </div>
 
+      {!recapLoading && !failed && !recapData?.periods?.includes(selectedPeriod) && (
+        <p role="status" className="rounded-xl bg-cream border border-line px-4 py-3 text-sm text-muted">
+          Belum ada data transaksi pada periode ini. Saldo persediaan masih dapat tercantum di rekap.
+        </p>
+      )}
       {/* ── 4 KARTU RINGKASAN EKSEKUTIF BULANAN ── */}
       {failed && (
         <p role="alert" className="text-rose-400 font-semibold">Rekap gagal dimuat. Klik Segarkan Rekap Bulanan untuk mencoba lagi.</p>
@@ -355,7 +326,7 @@ const Laporan = () => {
             <div>
               <h2 className="text-base sm:text-lg font-extrabold text-white flex items-center gap-2">
                 <Store size={18} className="text-[#F9610D]" />
-                Rekap Performa Bulanan Antar Cabang ({BULAN_NAMES[bulan - 1]} {tahun})
+                Rekap Performa Bulanan Antar Cabang ({monthName(selectedPeriod)})
               </h2>
               <p className="text-xs text-stone-400 mt-0.5">
                 Perbandingan arus barang masuk, konsumsi dapur, defect, dan unduh cepat Spreadsheet 31 Sheet per cabang.
@@ -594,7 +565,7 @@ const Laporan = () => {
               </div>
               <div className="flex justify-between">
                 <span className="text-stone-400">Periode Rekap:</span>
-                <strong className="text-[#FFCE00]">{BULAN_NAMES[bulan - 1]} {tahun}</strong>
+                <strong className="text-[#FFCE00]">{monthName(selectedPeriod)}</strong>
               </div>
             </div>
           </div>

@@ -1,10 +1,15 @@
 import { useState, useEffect } from 'react';
+import { calendarDate } from '../utils/calendar';
 import axiosClient from '../api/axiosClient';
 import { LineChart, Search, Box, TrendingUp, AlertTriangle, Activity, BarChart3 } from 'lucide-react';
 import useAuthStore from '../store/useAuthStore';
 import toast from 'react-hot-toast';
 import VisualChartsSection from '../components/VisualChartsSection';
 import SearchableProductSelect from '../components/SearchableProductSelect';
+
+const dateLabel = iso => new Date(iso + 'T00:00:00Z').toLocaleDateString('id-ID', {
+  day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Makassar'
+});
 
 const Analytics = () => {
   const { user } = useAuthStore();
@@ -13,7 +18,8 @@ const Analytics = () => {
   
   // Data State
   const [outlets, setOutlets] = useState([]);
-  const [selectedOutlet, setSelectedOutlet] = useState('');
+  const [chosenOutlet, setSelectedOutlet] = useState('');
+  const selectedOutlet = isBranchLocked ? String(user?.outlet_id || (user?.role === 'ADMIN_GUDANG' ? 1 : '')) : chosenOutlet;
   
   // ABC State
   const [abcData, setAbcData] = useState([]);
@@ -26,6 +32,14 @@ const Analytics = () => {
   const [selectedProduct, setSelectedProduct] = useState('');
   const [forecastData, setForecastData] = useState(null);
   const [forecastLoading, setForecastLoading] = useState(false);
+  const [referenceMode, setReferenceMode] = useState(
+    import.meta.env.VITE_MODE_LOKAL === 'simulasi' ? 'latest' : 'today'
+  );
+  const [customDate, setCustomDate] = useState(() => calendarDate());
+  const asOf = referenceMode === 'custom' ? customDate : referenceMode === 'latest' ? 'latest' : undefined;
+  const unit = products.find(p => String(p.id) === String(selectedProduct))?.satuan || 'unit';
+  const isCK = outlets.find(o => String(o.id) === String(selectedOutlet))?.tipe === 'PUSAT';
+  const invalidDate = referenceMode === 'custom' && (!customDate || customDate < '2000-01-01' || customDate > calendarDate());
 
   useEffect(() => {
     if (!isBranchLocked) {
@@ -40,8 +54,6 @@ const Analytics = () => {
         } catch { toast.error('Gagal memuat cabang'); }
       };
       fetchOutlets();
-    } else {
-      setSelectedOutlet(user?.outlet_id ? user.outlet_id.toString() : (user?.role === 'ADMIN_GUDANG' ? '1' : ''));
     }
 
     const fetchProducts = async () => {
@@ -55,40 +67,47 @@ const Analytics = () => {
       } catch { toast.error('Gagal memuat produk'); }
     };
     fetchProducts();
-  }, [user, isBranchLocked]);
+  }, [isBranchLocked]);
 
   // Fetch ABC Data
   useEffect(() => {
+    const controller = new AbortController();
     const fetchABC = async () => {
       if (!selectedOutlet) return;
       try {
         setAbcLoading(true);
         const res = await axiosClient.get('/analytics/abc-analysis', {
+          signal: controller.signal,
           params: { outlet_id: selectedOutlet }
         });
+        if (controller.signal.aborted) return;
         setAbcData(res?.data || []);
         setAbcSummary(res?.summary || null);
       } catch {
+        if (controller.signal.aborted) return;
+        setAbcData([]);
+        setAbcSummary(null);
         toast.error('Gagal mengambil data klasifikasi ABC');
       } finally {
-        setAbcLoading(false);
+        if (!controller.signal.aborted) setAbcLoading(false);
       }
     };
     if (activeTab === 'abc') {
       fetchABC();
     }
+    return () => controller.abort();
   }, [selectedOutlet, activeTab]);
 
   // Fetch Forecast Data
   useEffect(() => {
     const controller = new AbortController();
     const fetchForecast = async () => {
-      if (!selectedOutlet || !selectedProduct) return;
+      if (!selectedOutlet || !selectedProduct || invalidDate) return;
       try {
         setForecastLoading(true);
         const res = await axiosClient.get('/analytics/forecast', {
           signal: controller.signal,
-          params: { outlet_id: selectedOutlet, product_id: selectedProduct, history_days: 14 }
+          params: { outlet_id: selectedOutlet, product_id: selectedProduct, history_days: 14, as_of: asOf }
         });
         if (!controller.signal.aborted) setForecastData(res);
       } catch {
@@ -103,7 +122,7 @@ const Analytics = () => {
       fetchForecast();
     }
     return () => controller.abort();
-  }, [selectedOutlet, selectedProduct, activeTab]);
+  }, [selectedOutlet, selectedProduct, activeTab, asOf, invalidDate]);
 
   const filteredAbc = abcData.filter(item => 
     item.nama.toLowerCase().includes(abcSearch.toLowerCase()) || 
@@ -141,7 +160,7 @@ const Analytics = () => {
       </div>
 
       {/* TABS */}
-      <div className="flex space-x-1 p-1.5 bg-cream/60 rounded-xl border border-line overflow-x-auto">
+      <div className="flex flex-wrap gap-1 p-1.5 bg-cream/60 rounded-xl border border-line">
         <button
           onClick={() => {
             if (!selectedOutlet && outlets.length > 0) setSelectedOutlet(outlets[0].id.toString());
@@ -183,7 +202,7 @@ const Analytics = () => {
                 <div className="absolute top-0 right-0 p-4 opacity-5">
                   <Activity size={80} />
                 </div>
-                <p className="text-sm font-bold text-muted uppercase tracking-wider mb-1">Nilai Pemakaian</p>
+                <p className="text-sm font-bold text-muted uppercase tracking-wider mb-1">{isCK ? 'Nilai Distribusi CK' : 'Nilai Pemakaian'}</p>
                 <h3 className="text-2xl font-black text-ink">Rp {abcSummary.total_nilai.toLocaleString('id-ID')}</h3>
                 <p className="text-xs text-muted mt-2 font-medium">Dari 30 Hari Terakhir</p>
               </div>
@@ -278,7 +297,7 @@ const Analytics = () => {
       {activeTab === 'forecast' && (
         <div className="space-y-6">
           <div className="relative z-20 bg-white border border-line rounded-2xl p-5 flex flex-col sm:flex-row gap-4 items-end shadow-sm">
-            <div className="flex-1 w-full">
+            <div className="min-w-0 flex-1 w-full">
               <label className="block text-sm font-bold text-ink mb-2">Pilih Barang untuk Diprediksi</label>
               <SearchableProductSelect
                 products={products}
@@ -287,9 +306,30 @@ const Analytics = () => {
                 placeholder="Cari nama, kode, atau kategori barang (contoh: Ayam, Teh, PRD-004)..."
               />
             </div>
+            <label className="block w-full sm:w-auto text-sm font-bold text-ink">
+              Acuan prediksi
+              <select value={referenceMode} onChange={e => {
+                if (e.target.value === 'custom') setCustomDate(forecastData?.reference_date || calendarDate());
+                setReferenceMode(e.target.value);
+              }} className="block mt-2 w-full rounded-xl border border-line bg-cream px-3 py-2.5 text-sm font-medium">
+                <option value="today">Hari ini</option>
+                <option value="latest">Mutasi terakhir</option>
+                <option value="custom">Pilih tanggal</option>
+              </select>
+            </label>
+            {referenceMode === 'custom' && (
+              <label className="block w-full sm:w-auto text-sm font-bold text-ink">
+                Tanggal acuan (WITA)
+                <input type="date" min="2000-01-01" max={calendarDate()} value={customDate}
+                  onChange={e => setCustomDate(e.target.value)}
+                  className="block mt-2 w-full rounded-xl border border-line bg-cream px-3 py-2.5 text-sm font-medium" />
+              </label>
+            )}
           </div>
 
-          {!selectedProduct ? (
+          {invalidDate ? (
+            <p role="alert" className="text-rose-400">Pilih tanggal acuan yang valid hingga hari ini.</p>
+          ) : !selectedProduct ? (
             <div className="bg-white border border-dashed border-line rounded-2xl p-16 flex flex-col items-center justify-center text-center shadow-sm">
               <TrendingUp size={48} className="text-muted mb-4 opacity-40" />
               <h3 className="text-xl font-bold text-ink mb-2">Pilih Barang Dulu</h3>
@@ -303,10 +343,15 @@ const Analytics = () => {
           ) : forecastData?.history_used === 0 ? (
             <div className="bg-white border border-line rounded-2xl p-10 text-center shadow-sm">
               <h3 className="text-lg font-bold text-ink">Belum ada data untuk prediksi</h3>
-              <p className="mt-2 text-muted">Tidak ada mutasi barang ini di cabang terpilih dalam 14 hari terakhir. Pilih barang atau cabang lain.</p>
+              <p className="mt-2 text-muted">Belum ada mutasi barang ini di unit terpilih{forecastData.reference_date ? ` selama 14 hari hingga ${dateLabel(forecastData.reference_date)}` : ''}. Pilih barang, unit, atau tanggal lain.</p>
             </div>
           ) : forecastData ? (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+              <div className="md:col-span-2 flex flex-wrap items-center gap-x-4 gap-y-1 rounded-2xl bg-cream border border-line px-5 py-3 text-sm text-muted">
+                <strong className="text-ink">{referenceMode === 'today' ? 'Prediksi operasional' : 'Analisis historis'}</strong>
+                <span>{dateLabel(forecastData.history_start)} – {dateLabel(forecastData.reference_date)} · {forecastData.history_used} dari 14 hari tercatat</span>
+                <span className="font-bold text-ink">Prediksi untuk {dateLabel(forecastData.next_forecast_date)}</span>
+              </div>
               <div className="bg-white border border-richisam-orange/40 rounded-2xl p-6 relative overflow-hidden shadow-sm">
                 <div className="absolute top-0 right-0 p-4 opacity-10">
                   <TrendingUp size={100} className="text-richisam-orange" />
@@ -315,40 +360,40 @@ const Analytics = () => {
                   <div className="w-8 h-8 rounded-full bg-orange-100 flex items-center justify-center text-richisam-orange">
                     <TrendingUp size={16} />
                   </div>
-                  <h3 className="text-lg font-bold text-ink">Rekomendasi Restock</h3>
+                  <h3 className="text-lg font-bold text-ink">{isCK ? 'Prediksi Distribusi CK' : 'Prediksi Pemakaian Cabang'}</h3>
                 </div>
                 <div className="mb-6">
-                  <p className="text-sm text-muted font-semibold mb-1">Prediksi Pemakaian 1 Hari Ke Depan</p>
+                  <p className="text-sm text-muted font-semibold mb-1">Kebutuhan 1 hari setelah tanggal acuan</p>
                   <div className="flex items-end gap-2">
                     <span className="text-5xl font-black text-ink analytics-forecast-val">{forecastData.wma_1_hari}</span>
-                    <span className="text-muted font-semibold mb-1 border-b border-line pb-1 text-xs">satuan/hari</span>
+                    <span className="text-muted font-semibold mb-1 border-b border-line pb-1 text-xs">{unit}/hari</span>
                   </div>
                 </div>
                 <div>
                   <p className="text-sm text-muted font-semibold mb-1">Estimasi Kebutuhan Seminggu (7 Hari)</p>
                   <div className="flex items-end gap-2">
                     <span className="text-3xl font-black text-richisam-orange">{forecastData.wma_7_hari}</span>
-                    <span className="text-muted font-semibold mb-1 text-sm">satuan</span>
+                    <span className="text-muted font-semibold mb-1 text-sm">{unit}</span>
                   </div>
                 </div>
                 
                 <div className="mt-6 p-4 rounded-xl flex gap-3 shadow-sm analytics-wma-alert">
                   <AlertTriangle size={20} className="text-[#F9610D] shrink-0 mt-0.5" />
                   <p className="text-xs leading-relaxed font-medium">
-                    Sistem menggunakan metode <strong className="font-bold">Weighted Moving Average (WMA)</strong> berdasarkan tren aktual {forecastData.history_used} hari ke belakang. Bobot lebih besar diberikan pada tren hari-hari terakhir.
+                    Sistem menggunakan metode <strong className="font-bold">Weighted Moving Average (WMA)</strong> berdasarkan {forecastData.history_used} hari yang tercatat. Hari terbaru mendapat bobot terbesar. Hari tanpa catatan tidak dihitung sebagai nol.
                   </p>
                 </div>
               </div>
               
               <div className="bg-white border border-line rounded-2xl p-6 shadow-sm">
-                <h3 className="text-lg font-bold text-ink mb-4">Riwayat Tren Aktual (7 Hari Terakhir)</h3>
+                <h3 className="text-lg font-bold text-ink mb-4">Riwayat hingga tanggal acuan</h3>
                 <div className="space-y-3">
                   {forecastData.chartData && forecastData.chartData.length > 0 ? (
                     forecastData.chartData.map((d, idx) => (
                       <div key={idx} className="flex items-center justify-between p-3 rounded-xl bg-cream/40 border border-line">
                         <span className="text-ink font-bold text-sm">{d.tanggal}</span>
                         <div className="flex items-center gap-4">
-                          <span className="text-ink font-extrabold">{d.actual} Keluar</span>
+                          <span className="text-ink font-extrabold">{d.actual} {unit}</span>
                         </div>
                       </div>
                     ))
@@ -358,12 +403,12 @@ const Analytics = () => {
                   
                   <div className="flex items-center justify-between p-3.5 mt-4 rounded-xl shadow-sm analytics-prediction-highlight">
                     <span className="font-black text-sm tracking-wide text-richisam-orange">PREDIKSI {forecastData.next_forecast_date}</span>
-                    <span className="text-ink font-black text-lg">{forecastData.wma_1_hari} <span className="text-xs text-muted font-semibold">Keluar</span></span>
+                    <span className="text-ink font-black text-lg">{forecastData.wma_1_hari} <span className="text-xs text-muted font-semibold">{unit}</span></span>
                   </div>
                 </div>
               </div>
             </div>
-          ) : null}
+          ) : <p role="status" className="text-muted">Prediksi belum tersedia. Periksa pilihan unit dan barang.</p>}
         </div>
       )}
 

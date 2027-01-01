@@ -50,9 +50,8 @@ exports.getMonthlyRecap = async (req, res) => {
   try {
     const periodError = invalidPeriod(req.query.bulan, req.query.tahun);
     if (periodError) return res.status(400).json({ success: false, message: periodError });
-    const now = new Date();
-    const bulan = parseInt(req.query.bulan) || (now.getMonth() + 1);
-    const tahun = parseInt(req.query.tahun) || now.getFullYear();
+    const bulan = Number(req.query.bulan) || null;
+    const tahun = Number(req.query.tahun) || null;
     const rawOutletId = req.user.role === 'STAF_CABANG'
       ? req.user.outlet_id
       : (req.query.outlet_id || req.body?.outlet_id || null);

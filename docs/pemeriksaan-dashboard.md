@@ -6,7 +6,11 @@ Di tabel pantauan cabang, label **Sedang Dipantau** memakai teks putih pada lata
 
 ![Baris Central Kitchen saat dipilih di tema terang](status-dipantau.png)
 
-## Prioritas sebelum seminar
+## Status setelah perbaikan
+
+Pemisahan pemakaian dan distribusi, sinkronisasi filter laporan, serta tanggal acuan WMA telah diperbaiki dan diuji. Klasifikasi ABC masih mengikuti 30 hari terakhir dari tanggal hari ini. Keterangan lokasi pada poin 4 juga telah disesuaikan. Lihat [panduan simulasi](persiapan-seminar.md) untuk hasil terbaru. Tabel berikut menyimpan temuan awal sebagai pembanding.
+
+## Temuan awal sebelum perbaikan
 
 | Prioritas | Temuan | Saran dan cara memeriksa hasil |
 | --- | --- | --- |

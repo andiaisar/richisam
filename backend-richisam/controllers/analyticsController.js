@@ -35,14 +35,24 @@ const getABCAnalysis = async (req, res) => {
 
 const getDemandForecast = async (req, res) => {
   try {
-    const { outlet_id, product_id, history_days } = req.query;
+    const { outlet_id, product_id, history_days, as_of } = req.query;
     const targetOutletId = getTargetOutletId(req, outlet_id);
     if (!targetOutletId || !product_id) {
       return res.status(400).json({ error: 'outlet_id dan product_id wajib diisi' });
     }
     
-    const days = history_days ? parseInt(history_days) : 7;
-    const result = await AnalyticsService.getDemandForecast(targetOutletId, product_id, days);
+    const days = Number(history_days ?? 7);
+    if (!Number.isInteger(days) || days < 1 || days > 365) {
+      return res.status(400).json({ error: 'Riwayat harus antara 1 dan 365 hari' });
+    }
+    if (as_of !== undefined && as_of !== 'latest') {
+      const date = new Date(as_of + 'T00:00:00Z');
+      if (typeof as_of !== 'string' || !Number.isFinite(date.getTime()) ||
+          date.toISOString().slice(0, 10) !== as_of || as_of < '2000-01-01' || as_of > calendarDate()) {
+        return res.status(400).json({ error: 'Tanggal acuan harus valid dan tidak boleh melebihi hari ini' });
+      }
+    }
+    const result = await AnalyticsService.getDemandForecast(targetOutletId, product_id, days, as_of);
     res.json(result);
   } catch (error) {
     console.error(error);

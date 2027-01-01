@@ -1,3 +1,5 @@
+import { useReportFilters } from '../utils/reportFilters';
+import { calendarDate } from '../utils/calendar';
 import { useState, useEffect } from 'react';
 import axiosClient from '../api/axiosClient';
 import {
@@ -31,9 +33,11 @@ const Laporan = () => {
 
   // Filter State
   const [outlets, setOutlets] = useState([]);
-  const [selectedOutlet, setSelectedOutlet] = useState(isBranchLocked ? defaultLockedOutlet : '');
-  const [bulan, setBulan] = useState(new Date().getMonth() + 1);
-  const [tahun, setTahun] = useState(new Date().getFullYear());
+  const {
+    period, setPeriod, outlet: selectedOutlet, setOutlet: setSelectedOutlet
+  } = useReportFilters(isBranchLocked ? defaultLockedOutlet : null);
+  const [refresh, setRefresh] = useState(0);
+  const [failed, setFailed] = useState(false);
 
   // Monthly Recap State (On-Screen Table & Summary)
   const [recapData, setRecapData] = useState(null);
@@ -51,160 +55,48 @@ const Laporan = () => {
   const [downloadingBranchId, setDownloadingBranchId] = useState(null);
 
   useEffect(() => {
-    if (!isBranchLocked) {
-      const fetchOutlets = async () => {
-        try {
-          const res = await axiosClient.get('/outlets');
-          const list = res?.data?.data || res?.data || [];
-          setOutlets(list);
-        } catch (e) {
-          console.error('Error fetching outlets', e);
-        }
-      };
-      fetchOutlets();
-    } else {
-      setSelectedOutlet(defaultLockedOutlet);
-    }
-  }, [user, isBranchLocked, defaultLockedOutlet]);
+    if (isBranchLocked) return;
+    axiosClient.get('/outlets?limit=1000').then(res => {
+      setOutlets(res?.data?.data || res?.data || []);
+    }).catch(() => toast.error('Gagal memuat cabang'));
+  }, [isBranchLocked]);
 
-  const fetchMonthlyRecap = async () => {
-    try {
+  useEffect(() => {
+    const controller = new AbortController();
+    const params = {};
+    if (period) {
+      const [tahun, bulan] = period.split('-');
+      Object.assign(params, { bulan, tahun });
+    }
+    if (selectedOutlet) params.outlet_id = selectedOutlet;
+    async function loadRecap() {
       setRecapLoading(true);
-      const params = { bulan, tahun };
-      const targetOutlet = isBranchLocked ? defaultLockedOutlet : selectedOutlet;
-      if (targetOutlet) params.outlet_id = targetOutlet;
-
+      setFailed(false);
       try {
-        const res = await axiosClient.get('/reports/monthly', { params });
-        setRecapData(res?.data?.data || res?.data || null);
-        return;
-      } catch (err) {
-        // Fallback otomatis jika server backend belum di-restart setelah penambahan rute /reports/monthly
-        if (err?.response?.status !== 404) throw err;
+        const res = await axiosClient.get('/reports/monthly', { params, signal: controller.signal });
+        if (!controller.signal.aborted) setRecapData(res.data);
+      } catch {
+        if (!controller.signal.aborted) setFailed(true);
+      } finally {
+        if (!controller.signal.aborted) setRecapLoading(false);
       }
-
-      const lastDay = new Date(tahun, bulan, 0).getDate();
-      const startDateStr = `${tahun}-${String(bulan).padStart(2, '0')}-01`;
-      const endDateStr = `${tahun}-${String(bulan).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`;
-
-      const [mutRes, defRes, prodRes, outRes] = await Promise.all([
-        axiosClient.get('/reports/mutations', {
-          params: { start_date: startDateStr, end_date: endDateStr, outlet_id: targetOutlet || undefined }
-        }),
-        axiosClient.get('/reports/defects', {
-          params: { start_date: startDateStr, end_date: endDateStr }
-        }).catch(() => ({ data: [] })),
-        axiosClient.get('/products?limit=1000'),
-        outlets.length > 0 ? Promise.resolve({ data: outlets }) : axiosClient.get('/outlets').catch(() => ({ data: [] }))
-      ]);
-
-      const mutRows = mutRes?.data?.data || mutRes?.data || [];
-      const defRows = defRes?.data?.data || defRes?.data || [];
-      const prodList = prodRes?.data?.data || prodRes?.data || [];
-      const outList = outRes?.data?.data || outRes?.data || outlets || [];
-
-      const mutByProduct = {};
-      const branchStatsMap = {};
-      outList.forEach(o => {
-        if (!targetOutlet || String(o.id) === String(targetOutlet)) {
-          branchStatsMap[o.nama] = {
-            id: o.id,
-            nama: o.nama,
-            tipe: o.tipe,
-            total_masuk: 0,
-            total_keluar: 0,
-            nilai_pemakaian: 0,
-            total_defect: 0,
-            opname_final_count: 0
-          };
-        }
-      });
-
-      const priceByName = {};
-      prodList.forEach(p => {
-        priceByName[p.nama] = parseFloat(p.harga || 0);
-      });
-
-      mutRows.forEach(r => {
-        const pName = r.product_name;
-        const masuk = parseInt(r.total_masuk || 0);
-        const keluar = parseInt(r.total_keluar || 0);
-        const saw = parseInt(r.saw_awal || 0);
-        const sak = parseInt(r.sak_akhir || 0);
-        const harga = priceByName[pName] || 0;
-
-        if (!mutByProduct[pName]) {
-          mutByProduct[pName] = { saw_awal_bulan: saw, total_masuk: 0, total_keluar: 0, sak_akhir_bulan: 0 };
-        }
-        mutByProduct[pName].total_masuk += masuk;
-        mutByProduct[pName].total_keluar += keluar;
-        mutByProduct[pName].sak_akhir_bulan += sak;
-
-        if (branchStatsMap[r.outlet_name]) {
-          branchStatsMap[r.outlet_name].total_masuk += masuk;
-          branchStatsMap[r.outlet_name].total_keluar += keluar;
-          branchStatsMap[r.outlet_name].nilai_pemakaian += keluar * harga;
-        }
-      });
-
-      defRows.forEach(d => {
-        if (branchStatsMap[d.outlet_name]) {
-          branchStatsMap[d.outlet_name].total_defect += parseInt(d.total_defect || 0);
-        }
-      });
-
-      const fallbackItems = prodList.map(p => {
-        const m = mutByProduct[p.nama] || { saw_awal_bulan: 0, total_masuk: 0, total_keluar: 0, sak_akhir_bulan: 0 };
-        const harga = parseFloat(p.harga || 0);
-        return {
-          id: p.id,
-          kode: p.kode,
-          nama: p.nama,
-          kategori: p.kategori || 'Bahan Umum',
-          satuan: p.satuan || 'Pcs',
-          harga,
-          saw_awal_bulan: m.saw_awal_bulan,
-          total_masuk: m.total_masuk,
-          total_keluar: m.total_keluar,
-          rata_rata_harian: Number((m.total_keluar / lastDay).toFixed(2)),
-          sak_akhir_bulan: m.sak_akhir_bulan,
-          nilai_persediaan: m.sak_akhir_bulan * harga,
-          nilai_pemakaian: m.total_keluar * harga
-        };
-      });
-
-      const fallbackBranches = Object.values(branchStatsMap);
-      setRecapData({
-        summary: {
-          bulan,
-          tahun,
-          jumlah_hari: lastDay,
-          total_item: fallbackItems.length,
-          item_aktif_bergerak: fallbackItems.filter(i => i.total_masuk > 0 || i.total_keluar > 0).length,
-          total_unit_masuk: fallbackItems.reduce((a, i) => a + i.total_masuk, 0),
-          total_unit_keluar: fallbackItems.reduce((a, i) => a + i.total_keluar, 0),
-          total_nilai_pemakaian: fallbackItems.reduce((a, i) => a + i.nilai_pemakaian, 0),
-          total_nilai_persediaan: fallbackItems.reduce((a, i) => a + i.nilai_persediaan, 0),
-          total_defect_bulan: fallbackBranches.reduce((a, b) => a + b.total_defect, 0)
-        },
-        branches: fallbackBranches,
-        items: fallbackItems
-      });
-    } catch (e) {
-      toast.error('Gagal memuat data rekapitulasi bulanan');
-    } finally {
-      setRecapLoading(false);
     }
+    loadRecap();
+    return () => controller.abort();
+  }, [period, selectedOutlet, refresh]);
+
+  const [year, month] = calendarDate().split('-').map(Number);
+  const [tahun, bulan] = period
+    ? period.split('-').map(Number)
+    : [recapData?.summary.tahun ?? year, recapData?.summary.bulan ?? month];
+  const choosePeriod = (y, m) => {
+    setCurrentPage(1);
+    setPeriod(`${y}-${String(m).padStart(2, '0')}`);
   };
-
-  useEffect(() => {
-    fetchMonthlyRecap();
+  const chooseOutlet = id => {
     setCurrentPage(1);
-  }, [selectedOutlet, bulan, tahun]);
-
-  useEffect(() => {
-    setCurrentPage(1);
-  }, [searchQuery, onlyActiveMovement]);
+    setSelectedOutlet(id);
+  };
 
   const handleCustomExport = async () => {
     if (!startDate || !endDate) {
@@ -236,7 +128,7 @@ const Laporan = () => {
   };
 
   const handleMitraExport = async (overrideOutletId = null, overrideOutletName = null) => {
-    const targetOutlet = overrideOutletId || (isBranchLocked ? defaultLockedOutlet : selectedOutlet) || outlets[0]?.id;
+    const targetOutlet = overrideOutletId || (isBranchLocked ? defaultLockedOutlet : selectedOutlet);
     if (!targetOutlet) return toast.error('Pilih cabang terlebih dahulu untuk mengunduh format 31 sheet');
     if (!bulan || !tahun) return toast.error('Pilih bulan dan tahun');
 
@@ -273,7 +165,7 @@ const Laporan = () => {
     }
   };
 
-  const summary = recapData?.summary || {
+  const summary = (!recapLoading && !failed && recapData?.summary) || {
     bulan,
     tahun,
     jumlah_hari: 30,
@@ -281,12 +173,13 @@ const Laporan = () => {
     item_aktif_bergerak: 0,
     total_unit_masuk: 0,
     total_unit_keluar: 0,
+    total_nilai_distribusi: 0,
     total_nilai_pemakaian: 0,
     total_nilai_persediaan: 0,
     total_defect_bulan: 0,
   };
-  const branches = recapData?.branches || [];
-  const items = recapData?.items || [];
+  const branches = recapLoading || failed ? [] : recapData?.branches || [];
+  const items = recapLoading || failed ? [] : recapData?.items || [];
 
   const filteredItems = items.filter(item => {
     if (onlyActiveMovement && item.total_masuk === 0 && item.total_keluar === 0) {
@@ -329,10 +222,13 @@ const Laporan = () => {
               <Store size={14} className="text-[#F9610D]" />
               <select
                 value={selectedOutlet}
-                onChange={(e) => setSelectedOutlet(e.target.value)}
+                onChange={(e) => chooseOutlet(e.target.value)}
                 className="bg-transparent text-xs sm:text-sm font-semibold text-white focus:outline-none cursor-pointer"
               >
                 <option value="" className="bg-[#140F0D]">Seluruh Cabang (Konsolidasi)</option>
+                {selectedOutlet && !outlets.some(o => String(o.id) === selectedOutlet) && (
+                  <option value={selectedOutlet}>{recapData?.branches?.find(o => String(o.id) === selectedOutlet)?.nama || 'Cabang terpilih'}</option>
+                )}
                 {outlets.map(o => (
                   <option key={o.id} value={o.id} className="bg-[#140F0D]">{o.nama}</option>
                 ))}
@@ -344,7 +240,7 @@ const Laporan = () => {
             <Calendar size={14} className="text-[#FFCE00]" />
             <select
               value={bulan}
-              onChange={(e) => setBulan(Number(e.target.value))}
+              onChange={(e) => choosePeriod(tahun, Number(e.target.value))}
               className="bg-transparent text-xs sm:text-sm font-semibold text-white focus:outline-none cursor-pointer"
             >
               {BULAN_NAMES.map((name, idx) => (
@@ -357,15 +253,26 @@ const Laporan = () => {
 
           <input
             type="number"
-            value={tahun}
-            onChange={(e) => setTahun(Number(e.target.value))}
-            min="2020"
+            key={tahun}
+            aria-label="Tahun laporan"
+            defaultValue={tahun}
+            onChange={e => {
+              if (e.target.value && e.target.validity.valid) choosePeriod(Number(e.target.value), bulan);
+            }}
+            onBlur={e => { e.target.value = String(tahun); }}
+            min="2000"
             max="2100"
             className="w-24 bg-[#120E0C] border border-[#2D241E] rounded-xl px-3 py-2 text-xs sm:text-sm text-white font-semibold focus:outline-none focus:border-[#F9610D]"
           />
 
+          {period && (
+            <button type="button" className="text-xs font-bold text-richisam-orange hover:underline"
+              onClick={() => { setPeriod(''); setCurrentPage(1); }}>
+              Periode aktif
+            </button>
+          )}
           <button
-            onClick={fetchMonthlyRecap}
+            onClick={() => setRefresh(v => v + 1)}
             className="p-2.5 bg-[#120E0C] border border-[#2D241E] hover:border-stone-500 rounded-xl text-stone-300 hover:text-white transition-all cursor-pointer"
             title="Segarkan Rekap Bulanan"
           >
@@ -375,36 +282,37 @@ const Laporan = () => {
       </div>
 
       {/* ── 4 KARTU RINGKASAN EKSEKUTIF BULANAN ── */}
+      {failed && (
+        <p role="alert" className="text-rose-400 font-semibold">Rekap gagal dimuat. Klik Segarkan Rekap Bulanan untuk mencoba lagi.</p>
+      )}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="rounded-3xl p-5 bg-[#1A1412] border border-[#2D241E] flex flex-col justify-between">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-stone-400">Total Suplai Masuk</span>
+            <span className="text-xs font-semibold text-stone-400">Distribusi Internal</span>
             <span className="p-2 rounded-xl bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
               <ArrowDownLeft size={16} />
             </span>
           </div>
-          <p className="text-2xl sm:text-3xl font-black text-emerald-400 mt-3">
-            +{summary.total_unit_masuk.toLocaleString('id-ID')}{' '}
-            <span className="text-xs font-normal text-stone-400">Unit</span>
+          <p className="text-xl sm:text-2xl font-black text-emerald-400 mt-3">
+            {recapLoading || failed ? '—' : `Rp ${summary.total_nilai_distribusi.toLocaleString('id-ID')}`}
           </p>
           <p className="text-[11px] text-stone-400 mt-1">
-            Periode {BULAN_NAMES[bulan - 1]} {tahun} ({summary.item_aktif_bergerak} bahan bergerak)
+            Pengiriman CK dan transfer keluar antarunit
           </p>
         </div>
 
         <div className="rounded-3xl p-5 bg-[#1A1412] border border-[#2D241E] flex flex-col justify-between">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-stone-400">Total Pemakaian Dapur</span>
+            <span className="text-xs font-semibold text-stone-400">Pemakaian Cabang</span>
             <span className="p-2 rounded-xl bg-[#F9610D]/10 text-[#F9610D] border border-[#F9610D]/20">
               <ArrowUpRight size={16} />
             </span>
           </div>
-          <p className="text-2xl sm:text-3xl font-black text-white mt-3">
-            {summary.total_unit_keluar.toLocaleString('id-ID')}{' '}
-            <span className="text-xs font-normal text-stone-400">Unit</span>
+          <p className="text-xl sm:text-2xl font-black text-white mt-3">
+            {recapLoading || failed ? '—' : `Rp ${summary.total_nilai_pemakaian.toLocaleString('id-ID')}`}
           </p>
           <p className="text-[11px] text-[#F9610D] font-bold mt-1">
-            Valuasi: Rp {summary.total_nilai_pemakaian.toLocaleString('id-ID')}
+            Di luar distribusi internal dan barang rusak
           </p>
         </div>
 
@@ -416,7 +324,7 @@ const Laporan = () => {
             </span>
           </div>
           <p className="text-xl sm:text-2xl font-black text-[#FFCE00] mt-3 tracking-tight">
-            Rp {summary.total_nilai_persediaan.toLocaleString('id-ID')}
+            {recapLoading || failed ? '—' : `Rp ${summary.total_nilai_persediaan.toLocaleString('id-ID')}`}
           </p>
           <p className="text-[11px] text-stone-400 mt-1">
             Estimasi nilai aset bahan baku akhir bulan
@@ -431,7 +339,7 @@ const Laporan = () => {
             </span>
           </div>
           <p className={`text-2xl sm:text-3xl font-black mt-3 ${summary.total_defect_bulan > 0 ? 'text-rose-400' : 'text-emerald-400'}`}>
-            {summary.total_defect_bulan.toLocaleString('id-ID')}{' '}
+            {recapLoading || failed ? '—' : summary.total_defect_bulan.toLocaleString('id-ID')}{' '}
             <span className="text-xs font-normal text-stone-400">Unit</span>
           </p>
           <p className="text-[11px] text-stone-400 mt-1">
@@ -461,8 +369,8 @@ const Laporan = () => {
                 <tr className="border-b border-[#2D241E] text-stone-400 text-[11px] uppercase tracking-wider">
                   <th className="py-3 px-3">Unit / Cabang</th>
                   <th className="py-3 px-3 text-right">Total Masuk</th>
-                  <th className="py-3 px-3 text-right">Total Keluar (Konsumsi)</th>
-                  <th className="py-3 px-3 text-right">Nilai Pemakaian (Rp)</th>
+                  <th className="py-3 px-3 text-right">Keluar Fisik</th>
+                  <th className="py-3 px-3 text-right">Pemakaian dan Distribusi</th>
                   <th className="py-3 px-3 text-center">Defect Disetujui</th>
                   <th className="py-3 px-3 text-center">Stok Opname</th>
                   <th className="py-3 px-3 text-right">Spreadsheet Mitra</th>
@@ -479,7 +387,7 @@ const Laporan = () => {
                     <td className="py-3.5 px-3">
                       <button
                         type="button"
-                        onClick={() => setSelectedOutlet(String(b.id))}
+                        onClick={() => chooseOutlet(String(b.id))}
                         className="text-left font-bold text-white hover:text-[#F9610D] transition-colors cursor-pointer"
                       >
                         {b.nama}
@@ -495,7 +403,10 @@ const Laporan = () => {
                       -{b.total_keluar.toLocaleString('id-ID')}
                     </td>
                     <td className="py-3.5 px-3 text-right font-extrabold text-white font-mono">
-                      Rp {b.nilai_pemakaian.toLocaleString('id-ID')}
+                      {b.tipe !== 'PUSAT' && <div>Pakai Rp {b.nilai_pemakaian.toLocaleString('id-ID')}</div>}
+                      {(b.tipe === 'PUSAT' || b.nilai_distribusi > 0) && (
+                        <div className="text-xs text-muted">Kirim Rp {b.nilai_distribusi.toLocaleString('id-ID')}</div>
+                      )}
                     </td>
                     <td className="py-3.5 px-3 text-center">
                       <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold ${
@@ -543,7 +454,7 @@ const Laporan = () => {
               Tabel Rekapitulasi Bulanan Per Bahan Baku — {selectedOutletName}
             </h2>
             <p className="text-xs text-stone-400 mt-0.5">
-              Rincian Stok Awal Bulan (SAW), Akumulasi Masuk, Total Pemakaian (Keluar), Rata-rata Harian, dan Valuasi Sisa Stok Akhir Bulan.
+              Rincian Stok Awal Bulan (SAW), Akumulasi Masuk, Total Keluar Fisik (termasuk distribusi dan defect), Rata-rata Harian, dan Valuasi Sisa Stok Akhir Bulan.
             </p>
           </div>
 
@@ -552,7 +463,7 @@ const Laporan = () => {
               <input
                 type="checkbox"
                 checked={onlyActiveMovement}
-                onChange={(e) => setOnlyActiveMovement(e.target.checked)}
+                onChange={(e) => { setOnlyActiveMovement(e.target.checked); setCurrentPage(1); }}
                 className="rounded border-stone-600 text-[#F9610D] focus:ring-[#F9610D]"
               />
               <span>Hanya yang ada mutasi</span>
@@ -564,7 +475,7 @@ const Laporan = () => {
                 type="text"
                 placeholder="Cari nama atau kode bahan..."
                 value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
+                onChange={(e) => { setSearchQuery(e.target.value); setCurrentPage(1); }}
                 className="w-full pl-9 pr-3.5 py-2 bg-[#120E0C] border border-[#2D241E] rounded-xl text-xs text-white focus:outline-none focus:border-[#F9610D]"
               />
             </div>
@@ -591,8 +502,10 @@ const Laporan = () => {
                     <th className="py-3 px-3 text-right">Harga/Satuan</th>
                     <th className="py-3 px-3 text-right">SAW Awal Bulan</th>
                     <th className="py-3 px-3 text-right">Total Masuk</th>
-                    <th className="py-3 px-3 text-right">Total Keluar</th>
-                    <th className="py-3 px-3 text-right">Rata-rata/Hari</th>
+                    <th className="py-3 px-3 text-right">Keluar Fisik</th>
+                    <th className="py-3 px-3 text-right">Pemakaian</th>
+                    <th className="py-3 px-3 text-right">Distribusi</th>
+                    <th className="py-3 px-3 text-right">Keluar/Hari</th>
                     <th className="py-3 px-3 text-right">SAK Akhir Bulan</th>
                     <th className="py-3 px-3 text-right">Nilai Persediaan</th>
                   </tr>
@@ -621,6 +534,8 @@ const Laporan = () => {
                       <td className="py-3 px-3 text-right font-bold text-[#F9610D] font-mono">
                         -{item.total_keluar.toLocaleString('id-ID')}
                       </td>
+                      <td className="py-3 px-3 text-right font-mono">{item.total_pemakaian.toLocaleString('id-ID')}</td>
+                      <td className="py-3 px-3 text-right font-mono">{item.total_distribusi.toLocaleString('id-ID')}</td>
                       <td className="py-3 px-3 text-right text-stone-300 font-mono">
                         {item.rata_rata_harian.toLocaleString('id-ID')} /hr
                       </td>
@@ -674,7 +589,7 @@ const Laporan = () => {
                 <strong className="text-white">
                   {selectedOutlet
                     ? (outlets.find(o => String(o.id) === String(selectedOutlet))?.nama || user?.outlet_name)
-                    : (outlets[0]?.nama || 'Pilih cabang di filter atas')}
+                    : 'Pilih cabang di filter atas'}
                 </strong>
               </div>
               <div className="flex justify-between">
@@ -686,7 +601,7 @@ const Laporan = () => {
 
           <button
             onClick={() => handleMitraExport()}
-            disabled={mitraLoading}
+            disabled={mitraLoading || !selectedOutlet || recapLoading || failed}
             className="w-full flex items-center justify-center gap-2 px-5 py-3.5 bg-gradient-to-r from-[#F9610D] to-[#BA4F18] hover:from-[#e55307] hover:to-[#a83d0d] disabled:opacity-50 text-white rounded-2xl font-black text-xs sm:text-sm transition-all shadow-xl shadow-[#F9610D]/25 mt-6 cursor-pointer"
           >
             {mitraLoading ? (

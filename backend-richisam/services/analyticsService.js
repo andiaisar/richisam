@@ -1,5 +1,11 @@
 const { calendarDate } = require('../utils/shiftClock');
 const pool = require('../config/db');
+const { classifiedMovements } = require('./movementSql');
+
+// Gabungan mengukur konsumsi akhir. Untuk CK saja, ukur kebutuhan distribusi.
+const demand = scoped => scoped
+  ? "(CASE WHEN m.tipe = 'PUSAT' THEN m.distribusi ELSE m.pemakaian END)"
+  : 'm.pemakaian';
 
 class AnalyticsService {
   /**
@@ -10,21 +16,21 @@ class AnalyticsService {
    */
   static async getABCAnalysis(outlet_id, start_date, end_date) {
     const params = [start_date, end_date];
-    let outletFilter = '';
+    let outletFilter = "AND m.unit_aktif AND m.tipe = 'CABANG'";
     if (outlet_id) {
       params.push(parseInt(outlet_id));
       outletFilter = `AND m.outlet_id = $${params.length}`;
     }
     const query = `
       SELECT p.id, p.kode, p.nama, p.harga, p.satuan,
-             SUM(m.keluar) as total_keluar,
-             (SUM(m.keluar * COALESCE(m.harga_snapshot, p.harga, 0))) as total_nilai
+             SUM(${demand(outlet_id)}) as total_keluar,
+             (SUM(${demand(outlet_id)} * COALESCE(m.harga_snapshot, p.harga, 0))) as total_nilai
       FROM products p
-      JOIN stock_mutations m ON p.id = m.product_id
+      JOIN ${classifiedMovements} m ON p.id = m.product_id
       WHERE m.tanggal >= $1 AND m.tanggal <= $2
         ${outletFilter}
       GROUP BY p.id, p.kode, p.nama, p.harga, p.satuan
-      HAVING SUM(m.keluar) > 0
+      HAVING SUM(${demand(outlet_id)}) > 0
       ORDER BY total_nilai DESC
     `;
     const res = await pool.query(query, params);
@@ -73,20 +79,26 @@ class AnalyticsService {
   /**
    * Menghitung Peramalan (Forecasting) dengan metode Weighted Moving Average (WMA)
    */
-  static async getDemandForecast(outlet_id, product_id, history_days = 7) {
+  static async getDemandForecast(outlet_id, product_id, history_days = 7, asOf) {
     const safeDays = Math.max(1, parseInt(history_days) || 7);
-    // Ambil data konsumsi harian agregat
+    const today = calendarDate();
+    let reference = asOf || today;
+    if (asOf === 'latest') {
+      const latest = await pool.query(
+        `SELECT MAX(tanggal) AS tanggal FROM stock_mutations
+         WHERE outlet_id = $1 AND product_id = $2 AND tanggal <= $3::date`,
+        [outlet_id, product_id, today]
+      );
+      reference = latest.rows[0]?.tanggal || null;
+    }
     const query = `
-      SELECT tanggal, SUM(keluar) as total_keluar
-      FROM stock_mutations
-      WHERE outlet_id = $1 AND product_id = $2
-        AND tanggal BETWEEN $4::date - ($3::int - 1) AND $4::date
-      GROUP BY tanggal
-      ORDER BY tanggal ASC
+      SELECT m.tanggal, SUM(${demand(true)}) AS total_keluar
+      FROM ${classifiedMovements} m
+      WHERE m.outlet_id = $1 AND m.product_id = $2
+        AND m.tanggal BETWEEN $4::date - ($3::int - 1) AND $4::date
+      GROUP BY m.tanggal ORDER BY m.tanggal ASC
     `;
-    
-    const today = new Date();
-    const res = await pool.query(query, [outlet_id, product_id, safeDays, calendarDate(today)]);
+    const res = await pool.query(query, [outlet_id, product_id, safeDays, reference]);
     const history = res.rows.map(row => ({
       tanggal: row.tanggal instanceof Date ? calendarDate(row.tanggal) : row.tanggal,
       actual_keluar: parseInt(row.total_keluar)
@@ -110,30 +122,17 @@ class AnalyticsService {
       sma_next_day = totalKeluar / history.length;
     }
     
-    // Generate data tren harian untuk chart (kita sisipkan prediksi WMA berjalannya)
-    // agar grafiknya menarik di Dasbor
-    const chartData = [];
-    const recentHistory = history.slice(-7); // Tampilkan 7 hari terakhir di chart
-    
-    for (let i = 0; i < recentHistory.length; i++) {
-      chartData.push({
-        tanggal: recentHistory[i].tanggal,
-        actual: recentHistory[i].actual_keluar,
-        // WMA berjalan di masa lalu (hanya simulasi sederhana)
-        forecast: sma_next_day // Dibuat rata-rata untuk baseline perbandingan
-      });
-    }
-
-    // Hari besok
-    const tglBesok = calendarDate(today, 1);
-    
+    const anchor = reference && new Date(reference + 'T00:00:00Z');
     return {
+      reference_date: reference,
+      history_start: anchor && calendarDate(anchor, 1 - safeDays),
+      history_end: reference,
       history_used: history.length,
       wma_1_hari: Math.ceil(wma_next_day),
       wma_7_hari: Math.ceil(wma_next_day * 7),
       sma_1_hari: Math.ceil(sma_next_day),
-      chartData: chartData,
-      next_forecast_date: tglBesok
+      chartData: history.slice(-7).map(h => ({ tanggal: h.tanggal, actual: h.actual_keluar })),
+      next_forecast_date: anchor && calendarDate(anchor, 1)
     };
   }
 
@@ -149,19 +148,19 @@ class AnalyticsService {
     const periodCondition = hasExplicitPeriod
       ? `AND EXTRACT(MONTH FROM m.tanggal) = ${parseInt(bulan, 10)} AND EXTRACT(YEAR FROM m.tanggal) = ${parseInt(tahun, 10)}`
       : '';
-    const outletCondition = `${hasOutlet ? `AND m.outlet_id = ${parsedOutletId}` : ''} ${periodCondition}`;
+    const outletCondition = `${hasOutlet ? `AND m.outlet_id = ${parsedOutletId}` : "AND m.unit_aktif AND m.tipe = 'CABANG'"} ${periodCondition}`;
     const outletStockCondition = hasOutlet ? `AND s.outlet_id = ${parsedOutletId}` : '';
 
     // 1. Top 5 Fast Moving Products (Konsumsi Tertinggi)
     const fastMovingQuery = `
       SELECT p.id, p.nama, p.satuan, p.harga,
-             SUM(m.keluar) as total_keluar,
-             (SUM(m.keluar * COALESCE(m.harga_snapshot, p.harga, 0))) as total_nilai
-      FROM stock_mutations m
+             SUM(${demand(hasOutlet)}) as total_keluar,
+             (SUM(${demand(hasOutlet)} * COALESCE(m.harga_snapshot, p.harga, 0))) as total_nilai
+      FROM ${classifiedMovements} m
       JOIN products p ON m.product_id = p.id
       WHERE 1=1 ${outletCondition}
       GROUP BY p.id, p.nama, p.satuan, p.harga
-      HAVING SUM(m.keluar) > 0
+      HAVING SUM(${demand(hasOutlet)}) > 0
       ORDER BY total_keluar DESC
       LIMIT 5
     `;
@@ -185,8 +184,8 @@ class AnalyticsService {
     let dailyTrends = [];
     if (top3Ids.length > 0) {
       const trendQuery = `
-        SELECT m.tanggal, p.id as product_id, p.nama, SUM(m.keluar) as qty
-        FROM stock_mutations m
+        SELECT m.tanggal, p.id as product_id, p.nama, SUM(${demand(hasOutlet)}) as qty
+        FROM ${classifiedMovements} m
         JOIN products p ON m.product_id = p.id
         WHERE p.id = ANY($1) ${outletCondition}
         GROUP BY m.tanggal, p.id, p.nama

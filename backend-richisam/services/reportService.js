@@ -1,3 +1,4 @@
+const { classifiedMovements } = require('./movementSql');
 const pool = require('../config/db');
 const ExcelJS = require('exceljs');
 const OpnameService = require('./opnameService');
@@ -62,7 +63,8 @@ class ReportService {
     const parsedBulan = hasExplicitPeriod ? parseInt(bulan, 10) : null;
     const parsedTahun = hasExplicitPeriod ? parseInt(tahun, 10) : null;
 
-    const scope = outlet_id ? `WHERE outlet_id = ${parseInt(outlet_id, 10)}` : '';
+    const scope = outlet_id ? `WHERE outlet_id = ${parseInt(outlet_id, 10)}`
+      : 'WHERE outlet_id IN (SELECT id FROM outlets WHERE is_active)';
     const latest = `COALESCE((SELECT MAX(tanggal) FROM stock_mutations ${scope}), CURRENT_DATE)`;
     const targetMonthExpr = parsedBulan || `EXTRACT(MONTH FROM ${latest})`;
     const targetYearExpr = parsedTahun || `EXTRACT(YEAR FROM ${latest})`;
@@ -113,17 +115,18 @@ class ReportService {
     `);
     const stockValRow = stockValRes.rows[0] || {};
 
-    let mutMonthCond = outlet_id ? `AND m.outlet_id = ${parseInt(outlet_id)}` : '';
+    const mutMonthCond = outlet_id ? `AND m.outlet_id = ${parseInt(outlet_id)}` : 'AND m.unit_aktif';
     const mutMonthRes = await pool.query(`
       SELECT 
         COALESCE(SUM(m.masuk), 0) as total_masuk_bulan_ini,
         COALESCE(SUM(m.keluar), 0) as total_keluar_bulan_ini,
-        COALESCE(SUM(m.keluar * COALESCE(m.harga_snapshot, p.harga, 0)), 0) as nilai_pemakaian_bulan_ini,
+        COALESCE(SUM(m.pemakaian * COALESCE(m.harga_snapshot, p.harga, 0)), 0) as nilai_pemakaian_bulan_ini,
+        COALESCE(SUM(m.distribusi * COALESCE(m.harga_snapshot, p.harga, 0)), 0) as nilai_distribusi_bulan_ini,
         (${targetMonthExpr})::int as active_month,
         (${targetYearExpr})::int as active_year,
         TO_CHAR(${latest}, 'YYYY-MM') AS latest_period,
         ARRAY(SELECT DISTINCT TO_CHAR(tanggal, 'YYYY-MM') FROM stock_mutations ${scope} ORDER BY 1 DESC) AS periods
-      FROM stock_mutations m
+      FROM ${classifiedMovements} m
       JOIN products p ON m.product_id = p.id
       WHERE EXTRACT(MONTH FROM m.tanggal) = ${targetMonthExpr}
         AND EXTRACT(YEAR FROM m.tanggal) = ${targetYearExpr}
@@ -195,28 +198,11 @@ class ReportService {
           JOIN products p ON s.product_id = p.id
           WHERE s.outlet_id = o.id AND ps.min_qty > 0 AND s.qty_current <= ps.min_qty AND p.is_active = true
         ), 0) as stok_kritis,
-        COALESCE((
-          SELECT SUM(m.masuk)
-          FROM stock_mutations m
-          WHERE m.outlet_id = o.id
-            AND EXTRACT(MONTH FROM m.tanggal) = ${targetMonthExpr}
-            AND EXTRACT(YEAR FROM m.tanggal) = ${targetYearExpr}
-        ), 0) as masuk_bulan_ini,
-        COALESCE((
-          SELECT SUM(m.keluar)
-          FROM stock_mutations m
-          WHERE m.outlet_id = o.id
-            AND EXTRACT(MONTH FROM m.tanggal) = ${targetMonthExpr}
-            AND EXTRACT(YEAR FROM m.tanggal) = ${targetYearExpr}
-        ), 0) as keluar_bulan_ini,
-        COALESCE((
-          SELECT SUM(m.keluar * COALESCE(m.harga_snapshot, p.harga, 0))
-          FROM stock_mutations m
-          JOIN products p ON m.product_id = p.id
-          WHERE m.outlet_id = o.id
-            AND EXTRACT(MONTH FROM m.tanggal) = ${targetMonthExpr}
-            AND EXTRACT(YEAR FROM m.tanggal) = ${targetYearExpr}
-        ), 0) as nilai_keluar_bulan_ini,
+        COALESCE(flow.masuk, 0) AS masuk_bulan_ini,
+        COALESCE(flow.keluar, 0) AS keluar_bulan_ini,
+        COALESCE(flow.nilai_keluar, 0) AS nilai_keluar_bulan_ini,
+        COALESCE(flow.pemakaian, 0) AS nilai_pemakaian_bulan_ini,
+        COALESCE(flow.distribusi, 0) AS nilai_distribusi_bulan_ini,
         COALESCE((
           SELECT SUM(d.qty)
           FROM defect_reports d
@@ -225,6 +211,16 @@ class ReportService {
             AND EXTRACT(YEAR FROM d.created_at) = ${targetYearExpr}
         ), 0) as defect_bulan_ini
       FROM outlets o
+      LEFT JOIN (
+        SELECT m.outlet_id, SUM(m.masuk) AS masuk, SUM(m.keluar) AS keluar,
+          SUM(m.keluar * COALESCE(m.harga_snapshot, p.harga, 0)) AS nilai_keluar,
+          SUM(m.pemakaian * COALESCE(m.harga_snapshot, p.harga, 0)) AS pemakaian,
+          SUM(m.distribusi * COALESCE(m.harga_snapshot, p.harga, 0)) AS distribusi
+        FROM ${classifiedMovements} m JOIN products p ON p.id = m.product_id
+        WHERE EXTRACT(MONTH FROM m.tanggal) = ${targetMonthExpr}
+          AND EXTRACT(YEAR FROM m.tanggal) = ${targetYearExpr}
+        GROUP BY m.outlet_id
+      ) flow ON flow.outlet_id = o.id
       WHERE o.is_active = true
         ${restrictBranches ? 'AND o.id = $1' : ''}
       ORDER BY o.tipe DESC, o.id ASC
@@ -237,6 +233,8 @@ class ReportService {
       stok_kritis: parseInt(r.stok_kritis || 0),
       masuk_bulan_ini: parseInt(r.masuk_bulan_ini || 0),
       keluar_bulan_ini: parseInt(r.keluar_bulan_ini || 0),
+      nilai_pemakaian_bulan_ini: Number(r.nilai_pemakaian_bulan_ini || 0),
+      nilai_distribusi_bulan_ini: Number(r.nilai_distribusi_bulan_ini || 0),
       nilai_keluar_bulan_ini: parseFloat(r.nilai_keluar_bulan_ini || 0),
       defect_bulan_ini: parseInt(r.defect_bulan_ini || 0)
     }));
@@ -251,6 +249,7 @@ class ReportService {
       total_masuk_bulan_ini: parseInt(mutMonthRow.total_masuk_bulan_ini || 0),
       total_keluar_bulan_ini: parseInt(mutMonthRow.total_keluar_bulan_ini || 0),
       nilai_pemakaian_bulan_ini: parseFloat(mutMonthRow.nilai_pemakaian_bulan_ini || 0),
+      nilai_distribusi_bulan_ini: Number(mutMonthRow.nilai_distribusi_bulan_ini || 0),
       latest_period: mutMonthRow.latest_period,
       periods: mutMonthRow.periods || [],
       active_period: {
@@ -282,6 +281,16 @@ class ReportService {
   }
 
   static async getMonthlyRecap(outlet_id, bulan, tahun) {
+    if (!bulan || !tahun) {
+      const latest = await pool.query(
+        `SELECT COALESCE(MAX(m.tanggal), CURRENT_DATE) AS tanggal
+         FROM stock_mutations m JOIN outlets o ON o.id = m.outlet_id
+         WHERE ($1::int IS NULL AND o.is_active) OR m.outlet_id = $1`, [outlet_id]
+      );
+      const [year, month] = latest.rows[0].tanggal.split('-').map(Number);
+      bulan ||= month;
+      tahun ||= year;
+    }
     await OpnameService.syncOpnameSnapshots();
     // Lengkapi harga_snapshot yang masih kosong (data lama). Harga yang sudah terekam
     // tidak ditimpa agar nilai historis tidak berubah ketika harga master diperbarui.
@@ -304,11 +313,14 @@ class ReportService {
     // Hitung saldo setiap pasangan produk/lokasi dahulu, baru jumlahkan seluruh lokasi.
     // Lokasi tanpa transaksi bulan ini membawa saldo akhir periode sebelumnya.
     const itemsQuery = `
-      WITH per_outlet AS (
+      WITH periode AS MATERIALIZED (
+        SELECT * FROM ${classifiedMovements} m WHERE m.tanggal BETWEEN $1 AND $2
+          AND (($3::int IS NULL AND m.unit_aktif) OR m.outlet_id = $3)
+      ), per_outlet AS (
         SELECT p.id, o.id AS outlet_id,
           COALESCE(m.saw, prev.sak, ob.qty, s.qty_current, 0) AS saw,
           COALESCE(m.sak, prev.sak, ob.qty, s.qty_current, 0) AS sak,
-          m.masuk, m.keluar, m.nilai
+          m.masuk, m.keluar, m.nilai, m.nilai_distribusi, m.pemakaian, m.distribusi
         FROM products p
         CROSS JOIN outlets o
         LEFT JOIN stocks s ON s.product_id = p.id AND s.outlet_id = o.id
@@ -318,11 +330,13 @@ class ReportService {
             (array_agg(x.saw ORDER BY x.tanggal, x.urutan_shift, x.id))[1] AS saw,
             (array_agg(x.sak ORDER BY x.tanggal DESC, x.urutan_shift DESC, x.id DESC))[1] AS sak,
             SUM(x.masuk) AS masuk, SUM(x.keluar) AS keluar,
-            SUM(x.keluar * COALESCE(x.harga_snapshot, p.harga, 0)) AS nilai
+            SUM(x.pemakaian) AS pemakaian, SUM(x.distribusi) AS distribusi,
+            SUM(x.pemakaian * COALESCE(x.harga_snapshot, p.harga, 0)) AS nilai,
+            SUM(x.distribusi * COALESCE(x.harga_snapshot, p.harga, 0)) AS nilai_distribusi
           FROM (
             SELECT sm.*, CASE sm.shift WHEN 'PAGI' THEN 1 WHEN 'SORE' THEN 2 ELSE 3 END AS urutan_shift
-            FROM stock_mutations sm
-            WHERE sm.product_id = p.id AND sm.outlet_id = o.id AND sm.tanggal BETWEEN $1 AND $2
+            FROM periode sm
+            WHERE sm.product_id = p.id AND sm.outlet_id = o.id
           ) x
         ) m ON true
         LEFT JOIN LATERAL (
@@ -331,10 +345,12 @@ class ReportService {
           ORDER BY sm.tanggal DESC, CASE sm.shift WHEN 'MIDNIGHT' THEN 3 WHEN 'SORE' THEN 2 ELSE 1 END DESC, sm.id DESC
           LIMIT 1
         ) prev ON true
-        WHERE p.is_active AND (($3::int IS NULL AND o.is_active) OR o.id = $3)
+        WHERE (p.is_active OR m.saw IS NOT NULL) AND (($3::int IS NULL AND o.is_active) OR o.id = $3)
       )
       SELECT p.id, p.kode, p.nama, p.kategori, p.satuan, p.harga AS harga_master,
              SUM(b.saw) AS saw_awal_bulan, SUM(b.sak) AS sak_akhir_bulan,
+             SUM(b.pemakaian) AS total_pemakaian, SUM(b.distribusi) AS total_distribusi,
+             COALESCE(SUM(b.nilai_distribusi),0) AS nilai_distribusi,
              SUM(b.masuk) AS total_masuk, SUM(b.keluar) AS total_keluar, COALESCE(SUM(b.nilai),0) AS nilai_pemakaian
       FROM products p JOIN per_outlet b ON b.id = p.id
       GROUP BY p.id
@@ -365,6 +381,9 @@ class ReportService {
         rata_rata_harian: rataRataHarian,
         sak_akhir_bulan: sakAkhir,
         nilai_persediaan: nilaiPersediaan,
+        total_pemakaian: Number(row.total_pemakaian || 0),
+        total_distribusi: Number(row.total_distribusi || 0),
+        nilai_distribusi: Number(row.nilai_distribusi || 0),
         nilai_pemakaian: nilaiPemakaian
       };
     });
@@ -377,7 +396,8 @@ class ReportService {
         o.tipe,
         COALESCE(SUM(m.masuk), 0) as total_masuk,
         COALESCE(SUM(m.keluar), 0) as total_keluar,
-        COALESCE(SUM(m.keluar * COALESCE(m.harga_snapshot, p.harga, 0)), 0) as nilai_pemakaian,
+        COALESCE(SUM(m.distribusi * COALESCE(m.harga_snapshot, p.harga, 0)), 0) as nilai_distribusi,
+        COALESCE(SUM(m.pemakaian * COALESCE(m.harga_snapshot, p.harga, 0)), 0) as nilai_pemakaian,
         COALESCE((
           SELECT SUM(d.qty)
           FROM defect_reports d
@@ -391,7 +411,7 @@ class ReportService {
             AND so.tanggal >= $1 AND so.tanggal <= $2
         ), 0) as opname_final_count
       FROM outlets o
-      LEFT JOIN stock_mutations m ON o.id = m.outlet_id AND m.tanggal >= $1 AND m.tanggal <= $2
+      LEFT JOIN ${classifiedMovements} m ON o.id = m.outlet_id AND m.tanggal >= $1 AND m.tanggal <= $2
       LEFT JOIN products p ON m.product_id = p.id
       WHERE ($3::int IS NULL AND o.is_active) OR o.id = $3
       GROUP BY o.id, o.nama, o.tipe
@@ -404,6 +424,7 @@ class ReportService {
       tipe: b.tipe,
       total_masuk: parseInt(b.total_masuk || 0),
       total_keluar: parseInt(b.total_keluar || 0),
+      nilai_distribusi: Number(b.nilai_distribusi || 0),
       nilai_pemakaian: parseFloat(b.nilai_pemakaian || 0),
       total_defect: parseInt(b.total_defect || 0),
       opname_final_count: parseInt(b.opname_final_count || 0)
@@ -417,6 +438,7 @@ class ReportService {
       item_aktif_bergerak: items.filter(i => i.total_masuk > 0 || i.total_keluar > 0).length,
       total_unit_masuk: items.reduce((acc, i) => acc + i.total_masuk, 0),
       total_unit_keluar: items.reduce((acc, i) => acc + i.total_keluar, 0),
+      total_nilai_distribusi: items.reduce((acc, i) => acc + i.nilai_distribusi, 0),
       total_nilai_pemakaian: items.reduce((acc, i) => acc + i.nilai_pemakaian, 0),
       total_nilai_persediaan: items.reduce((acc, i) => acc + i.nilai_persediaan, 0),
       total_defect_bulan: branches.reduce((acc, b) => acc + b.total_defect, 0)
@@ -491,7 +513,7 @@ class ReportService {
     });
 
     const mutations = await pool.query(
-      `SELECT * FROM stock_mutations 
+      `SELECT * FROM ${classifiedMovements} m
        WHERE outlet_id = $1 AND tanggal >= $2 AND tanggal <= $3
        ORDER BY tanggal ASC, 
                 (CASE shift::text WHEN 'PAGI' THEN 1 WHEN 'SORE' THEN 2 WHEN 'MIDNIGHT' THEN 3 ELSE 4 END) ASC,
@@ -512,6 +534,7 @@ class ReportService {
     const firstSawMap = {};
     const lastSakMap = {};
     const usageValue = {};
+    const distributionValue = {};
     const productPrices = new Map(products.rows.map(p => [p.id, Number(p.harga || 0)]));
     mutations.rows.forEach(m => {
       const day = m.tanggal instanceof Date
@@ -526,7 +549,8 @@ class ReportService {
       }
       lastSakMap[m.product_id] = parseFloat(m.sak || 0);
       const price = Number(m.harga_snapshot ?? productPrices.get(m.product_id) ?? 0);
-      usageValue[m.product_id] = (usageValue[m.product_id] || 0) + Number(m.keluar) * price;
+      usageValue[m.product_id] = (usageValue[m.product_id] || 0) + Number(m.pemakaian ?? m.keluar) * price;
+      distributionValue[m.product_id] = (distributionValue[m.product_id] || 0) + Number(m.distribusi || 0) * price;
     });
 
     // Track running SAK across days so we can also populate precomputed formula results
@@ -639,14 +663,14 @@ class ReportService {
       });
       
       const legRow = products.rows.length + 5;
-      ws.getCell(`A${legRow}`).value = 'Keterangan: SAW (Stok Awal), M (Masuk), SAK (Stok Akhir Fisik), K (Keluar / Pemakaian)';
+      ws.getCell(`A${legRow}`).value = 'Keterangan: SAW (Stok Awal), M (Masuk), SAK (Stok Akhir Fisik), K (Keluar fisik termasuk distribusi dan defect)';
     }
 
     // Sheet REKAP BULANAN
     const wsRekap = workbook.addWorksheet('REKAP BULANAN', {
       views: [{ state: 'frozen', xSplit: 2, ySplit: 3 }]
     });
-    wsRekap.mergeCells('A1:I1');
+    wsRekap.mergeCells('A1:J1');
     wsRekap.getCell('A1').value = `REKAP BULANAN STOK ${outletName} - ${bulan}/${tahun}`;
     wsRekap.getCell('A1').font = { bold: true, size: 14 };
 
@@ -659,11 +683,12 @@ class ReportService {
       'SAK AKHIR BULAN',
       'NILAI PERSEDIAAN',
       'NILAI PEMAKAIAN',
-      'RATA-RATA KELUAR/HARI'
+      'RATA-RATA KELUAR/HARI',
+      'NILAI DISTRIBUSI'
     ];
     wsRekap.getRow(3).values = rekapHeaders;
     wsRekap.getRow(3).font = { bold: true };
-    for (let c = 1; c <= 9; c++) {
+    for (let c = 1; c <= 10; c++) {
       wsRekap.getCell(3, c).fill = headerFill;
       wsRekap.getCell(3, c).border = borderAll;
       wsRekap.getCell(3, c).alignment = { horizontal: 'center', vertical: 'middle' };
@@ -713,11 +738,12 @@ class ReportService {
       row.getCell(6).value = lastSak;
       row.getCell(7).value = nilaiPersediaan;
       row.getCell(8).value = nilaiPemakaian;
+      row.getCell(10).value = distributionValue[p.id] || 0;
       row.getCell(9).value = Number((sumK / lastDay).toFixed(2));
 
-      for (let c = 1; c <= 9; c++) {
+      for (let c = 1; c <= 10; c++) {
         row.getCell(c).border = borderAll;
-        if (c >= 3 && c <= 8) row.getCell(c).numFmt = '#,##0';
+        if (c >= 3 && c !== 9) row.getCell(c).numFmt = '#,##0';
         if (c === 9) row.getCell(c).numFmt = '#,##0.00';
       }
     });
@@ -729,16 +755,20 @@ class ReportService {
     totalRekapRow.getCell(5).value = { formula: `SUM(E4:E${totalRekapRowIdx - 1})`, result: grandTotalKeluar };
     totalRekapRow.getCell(7).value = { formula: `SUM(G4:G${totalRekapRowIdx - 1})`, result: grandTotalNilaiPersediaan };
     totalRekapRow.getCell(8).value = { formula: `SUM(H4:H${totalRekapRowIdx - 1})`, result: grandTotalNilaiPemakaian };
+    totalRekapRow.getCell(10).value = {
+      formula: `SUM(J4:J${totalRekapRowIdx - 1})`,
+      result: products.rows.reduce((sum, p) => sum + (distributionValue[p.id] || 0), 0)
+    };
     totalRekapRow.font = { bold: true };
-    for (let c = 1; c <= 9; c++) {
+    for (let c = 1; c <= 10; c++) {
       totalRekapRow.getCell(c).fill = headerFill;
       totalRekapRow.getCell(c).border = borderAll;
-      if (c >= 3 && c <= 8) totalRekapRow.getCell(c).numFmt = '#,##0';
+      if (c >= 3 && c !== 9) totalRekapRow.getCell(c).numFmt = '#,##0';
     }
     
     wsRekap.getColumn(1).width = 6;
     wsRekap.getColumn(2).width = 30;
-    for (let c = 3; c <= 9; c++) wsRekap.getColumn(c).width = 20;
+    for (let c = 3; c <= 10; c++) wsRekap.getColumn(c).width = 20;
 
     // Sheet STOK OPNAME
     // Prioritaskan opname FINAL terbaru pada bulan ini; jika belum ada yang FINAL, gunakan DRAFT terbaru bulan ini

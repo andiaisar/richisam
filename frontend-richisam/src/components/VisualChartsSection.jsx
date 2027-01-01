@@ -54,7 +54,7 @@ const VisualChartsSection = ({
 
   useEffect(() => {
     if (isBranchLocked) return;
-    axiosClient.get('/outlets').then(res => {
+    axiosClient.get('/outlets?limit=1000').then(res => {
       const list = res?.data?.data || res?.data || [];
       setOutlets(list.filter(o => o.is_active !== false));
     }).catch(error => console.error('Gagal memuat cabang', error));
@@ -109,6 +109,7 @@ const VisualChartsSection = ({
   const sortedCategoryDist = [...categoryDist].sort((a, b) => (b[donutDataKey] || 0) - (a[donutDataKey] || 0));
 
   const currentOutletObj = outlets.find(o => String(o.id) === String(selectedOutlet));
+  const isCK = currentOutletObj?.tipe === 'PUSAT' || (isBranchLocked && (user?.role === 'ADMIN_GUDANG' || user?.outlet_tipe === 'PUSAT'));
   const lockedOutletLabel = currentOutletObj?.nama || user?.outlet_name || (user?.role === 'ADMIN_GUDANG' ? 'Central Kitchen' : 'Cabang Aktif');
 
   const trendColors = ['#F9610D', '#FFCE00', '#10B981', '#6366F1'];
@@ -180,8 +181,8 @@ const VisualChartsSection = ({
                     <LineChartIcon size={16} />
                   </div>
                   <div>
-                    <h3 className="font-bold text-sm sm:text-base text-white">Tren Pemakaian Harian (Usage Trend)</h3>
-                    <p className="text-[11px] text-stone-400">Fluktuasi konsumsi bahan baku utama per hari operasional</p>
+                    <h3 className="font-bold text-sm sm:text-base text-white">{isCK ? 'Tren Distribusi Harian CK' : 'Tren Pemakaian Harian (Usage Trend)'}</h3>
+                    <p className="text-[11px] text-stone-400">{isCK ? 'Pengiriman CK ke cabang per hari operasional' : 'Pemakaian cabang tanpa distribusi internal dan barang rusak'}</p>
                   </div>
                 </div>
                 <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#130E0C] border border-[#2D241E] text-[10px] font-bold text-stone-300">
@@ -253,7 +254,7 @@ const VisualChartsSection = ({
 
             <div className="pt-3 border-t border-[#241C18] flex items-center justify-between text-[11px] text-stone-400">
               <span>Sumbu Horizontal: Waktu Operasional</span>
-              <span className="text-[#F9610D] font-bold">Satuan Pemakaian (Pcs / Kg)</span>
+              <span className="text-[#F9610D] font-bold">{isCK ? 'Distribusi CK' : 'Pemakaian cabang'}</span>
             </div>
           </div>
 
@@ -471,7 +472,7 @@ const VisualChartsSection = ({
                   </div>
                   <div>
                     <h3 className="font-bold text-sm sm:text-base text-white">Arus Logistik Cabang (Barang Masuk vs Keluar)</h3>
-                    <p className="text-[11px] text-stone-400">Keseimbangan suplai kiriman vs pemakaian dapur di tiap cabang</p>
+                    <p className="text-[11px] text-stone-400">Arus fisik per unit, termasuk pengiriman antarunit</p>
                   </div>
                 </div>
               </div>
@@ -487,7 +488,7 @@ const VisualChartsSection = ({
                       <Tooltip content={<CustomTooltip />} />
                       <Legend 
                         wrapperStyle={{ paddingTop: '10px', fontSize: '11px' }} 
-                        formatter={(val) => <span className="text-stone-300 font-semibold">{val === 'masuk' ? 'Barang Masuk (Suplai)' : 'Barang Keluar (Konsumsi)'}</span>}
+                        formatter={(val) => <span className="text-stone-300 font-semibold">{val === 'masuk' ? 'Barang Masuk (Suplai)' : 'Barang Keluar (Fisik)'}</span>}
                       />
                       <Bar dataKey="masuk" fill="#10B981" radius={[6, 6, 0, 0]} name="masuk" />
                       <Bar dataKey="keluar" fill="#EC1F27" radius={[6, 6, 0, 0]} name="keluar" />
@@ -503,7 +504,7 @@ const VisualChartsSection = ({
 
             <div className="pt-3 border-t border-[#241C18] text-[11px] text-stone-400 flex items-center justify-between">
               <span>Hijau: Kiriman Suplai Masuk</span>
-              <span className="text-red-400 font-semibold">Merah: Bahan Dipakai / Keluar</span>
+              <span className="text-red-400 font-semibold">Merah: Barang Keluar</span>
             </div>
           </div>
 

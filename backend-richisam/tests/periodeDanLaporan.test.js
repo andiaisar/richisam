@@ -53,3 +53,56 @@ test('periode dashboard tidak valid ditolak sebelum mengambil data', async () =>
   expect(res.status).toHaveBeenCalledWith(400);
   expect(pool.query).not.toHaveBeenCalled();
 });
+
+test('acuan mutasi terakhir tetap memakai 14 hari produk dan unit yang dipilih', async () => {
+  jest.useFakeTimers().setSystemTime(new Date('2027-02-18T03:00:00Z'));
+  pool.query
+    .mockResolvedValueOnce({ rows: [{ tanggal: '2026-12-31' }] })
+    .mockResolvedValueOnce({ rows: [
+      { tanggal: '2026-12-28', total_keluar: 12 },
+      { tanggal: '2026-12-30', total_keluar: 0 },
+      { tanggal: '2026-12-31', total_keluar: 20 },
+    ] });
+  const result = await Analytics.getDemandForecast(6, 2, 14, 'latest');
+  expect(pool.query.mock.calls[0][1]).toEqual([6, 2, '2027-02-18']);
+  expect(pool.query.mock.calls[1][1]).toEqual([6, 2, 14, '2026-12-31']);
+  expect(result).toMatchObject({
+    history_start: '2026-12-18', reference_date: '2026-12-31', history_used: 3,
+    next_forecast_date: '2027-01-01', wma_1_hari: 12, wma_7_hari: 84,
+  });
+});
+
+test('prediksi historis tidak bergeser ke tanggal hari ini saat tidak ada riwayat', async () => {
+  pool.query.mockResolvedValue({ rows: [] });
+  const result = await Analytics.getDemandForecast(6, 2, 14, '2024-02-29');
+  expect(result).toMatchObject({ history_used: 0, chartData: [], next_forecast_date: '2024-03-01' });
+  const empty = await Analytics.getDemandForecast(6, 2, 14, 'latest');
+  expect(empty).toMatchObject({ history_used: 0, reference_date: null, next_forecast_date: null });
+});
+
+test.each(['2026-02-30', '2026-13-01', 'tanggal', '2027-01-02'])('API menolak acuan WMA tidak valid atau di masa depan %s', async as_of => {
+  jest.useFakeTimers().setSystemTime(new Date('2027-01-01T02:00:00Z'));
+  const res = { status: jest.fn().mockReturnThis(), json: jest.fn() };
+  await require('../controllers/analyticsController').getDemandForecast({
+    user: { role: 'OWNER' }, query: { outlet_id: '5', product_id: '1', as_of }
+  }, res);
+  expect(res.status).toHaveBeenCalledWith(400);
+  expect(pool.query).not.toHaveBeenCalled();
+});
+
+test('rekap otomatis mengikuti bulan terakhir cabang dan memisahkan nilai distribusi dari penggunaan', async () => {
+  pool.query.mockResolvedValueOnce({ rows: [{ tanggal: '2026-11-30' }] })
+    .mockResolvedValueOnce({}).mockResolvedValueOnce({}).mockResolvedValueOnce({})
+    .mockResolvedValueOnce({ rows: [{
+      id: 1, harga_master: '100', total_keluar: 10, total_pemakaian: 5, total_distribusi: 4,
+      nilai_pemakaian: '500', nilai_distribusi: '400'
+    }] })
+    .mockResolvedValueOnce({ rows: [] });
+  const report = await Report.getMonthlyRecap(5);
+  expect(pool.query.mock.calls[0][1]).toEqual([5]);
+  expect(pool.query.mock.calls[4][1]).toEqual(['2026-11-01', '2026-11-30', 5]);
+  expect(report.summary).toMatchObject({
+    bulan: 11, tahun: 2026, total_unit_keluar: 10,
+    total_nilai_pemakaian: 500, total_nilai_distribusi: 400,
+  });
+});

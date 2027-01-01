@@ -126,6 +126,12 @@ const ROLE_LABEL = {
   OWNER: 'Owner',
 };
 
+function SidebarLink({ to, ...props }) {
+  const { pathname, search } = useLocation();
+  const carryFilters = (pathname === '/' || pathname === '/laporan') && (to === '/' || to === '/laporan');
+  return <NavLink to={carryFilters ? to + search : to} {...props} />;
+}
+
 const SidebarContent = ({ menus, user, onLogout, onNavigate, onOpenProfile }) => (
   <div className="flex flex-col h-full bg-[#16110F] text-white">
     {/* Brand Header */}
@@ -153,7 +159,7 @@ const SidebarContent = ({ menus, user, onLogout, onNavigate, onOpenProfile }) =>
           <ul className="space-y-1">
             {group.items.map(({ to, label, icon: Icon, end }) => (
               <li key={to}>
-                <NavLink
+                <SidebarLink
                   to={to}
                   end={end}
                   onClick={onNavigate}
@@ -175,7 +181,7 @@ const SidebarContent = ({ menus, user, onLogout, onNavigate, onOpenProfile }) =>
                       <span>{label}</span>
                     </>
                   )}
-                </NavLink>
+                </SidebarLink>
               </li>
             ))}
           </ul>

@@ -1,3 +1,4 @@
+import { reportQuery, useReportFilters } from '../utils/reportFilters';
 import { calendarDate } from '../utils/calendar';
 import { useEffect, useState } from 'react';
 import axiosClient from '../api/axiosClient';
@@ -51,8 +52,10 @@ const Dashboard = () => {
   const isExecutive = user?.role === 'OWNER' || user?.role === 'ADMIN_PUSAT';
 
   const [outlets, setOutlets] = useState([]);
-  const [selectedOutletId, setSelectedOutletId] = useState('');
-  const [selectedPeriod, setSelectedPeriod] = useState(''); // '' = otomatis periode transaksi aktif, atau 'YYYY-MM'
+  const {
+    outlet: selectedOutletId, setOutlet: setSelectedOutletId,
+    period: selectedPeriod, setPeriod: setSelectedPeriod,
+  } = useReportFilters(isExecutive ? null : '');
   const [stats, setStats] = useState(null);
   const [lowStocks, setLowStocks] = useState([]);
   const [allLowStocks, setAllLowStocks] = useState([]);
@@ -65,7 +68,7 @@ const Dashboard = () => {
 
   useEffect(() => {
     axiosClient
-      .get('/outlets')
+      .get('/outlets?limit=1000')
       .then((res) => {
         const list = res?.data?.data || res?.data || [];
         const arr = Array.isArray(list) ? list : [];
@@ -86,8 +89,9 @@ const Dashboard = () => {
       try {
         setLoading(true);
         const queryParts = [];
-        if (isExecutive && selectedOutletId) {
-          queryParts.push(`outlet_id=${selectedOutletId}`);
+        const scope = isExecutive ? selectedOutletId : user?.outlet_id;
+        if (scope) {
+          queryParts.push(`outlet_id=${scope}`);
         }
         if (selectedPeriod) {
           const [y, m] = selectedPeriod.split('-');
@@ -96,7 +100,7 @@ const Dashboard = () => {
           }
         }
         const dashQuery = queryParts.length > 0 ? `?${queryParts.join('&')}` : '';
-        const outletQuery = isExecutive && selectedOutletId ? `?outlet_id=${selectedOutletId}` : '';
+        const outletQuery = scope ? `?outlet_id=${scope}` : '';
         const reqQuery = isExecutive && selectedOutletId ? `?limit=15&outlet_id=${selectedOutletId}` : '?limit=15';
 
         const [statsRes, lowRes, reqRes, batchRes] = await Promise.all([
@@ -135,7 +139,7 @@ const Dashboard = () => {
 
     fetchDashboardData();
     return () => { cancelled = true; };
-  }, [isExecutive, selectedOutletId, selectedPeriod]);
+  }, [isExecutive, selectedOutletId, selectedPeriod, user?.outlet_id]);
 
   if (loading && !stats) {
     return (
@@ -191,6 +195,8 @@ const Dashboard = () => {
     return `${MONTH_NAMES_ID[Number(m)]} ${y}`;
   };
   const activePeriodLabel = periodLabel(chartPeriod);
+  const reportLink = `/laporan?${reportQuery(chartPeriod, selectedOutletId)}`;
+  const isDistribution = isCKAccount || selectedOutletObj?.tipe === 'PUSAT';
   // Tawarkan 12 bulan terakhir serta seluruh bulan yang memiliki mutasi.
   const recent = Array.from({ length: 12 }, (_, i) =>
     new Date(Date.UTC(year, month - 1 - i, 1)).toISOString().slice(0, 7)
@@ -204,8 +210,7 @@ const Dashboard = () => {
   const defectBulanIni = stats?.total_defect_bulan_ini || 0;
   const totalNilaiPersediaan = stats?.total_nilai_persediaan || 0;
   const nilaiPemakaianBulanIni = stats?.nilai_pemakaian_bulan_ini || 0;
-  const totalMasukBulanIni = stats?.total_masuk_bulan_ini || 0;
-  const totalKeluarBulanIni = stats?.total_keluar_bulan_ini || 0;
+  const nilaiDistribusi = stats.nilai_distribusi_bulan_ini || 0;
   const reqSummary = stats?.requests_summary || {
     total_aktif: recentRequests.filter((r) => ['DIAJUKAN', 'DIPROSES', 'DIKIRIM'].includes(r.status)).length,
     total_diajukan: recentRequests.filter((r) => r.status === 'DIAJUKAN').length,
@@ -267,7 +272,7 @@ const Dashboard = () => {
 
             {isExecutive && (
               <Link
-                to="/laporan"
+                to={reportLink}
                 className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#F9610D] hover:bg-[#d9530a] text-xs font-bold text-white transition-all cursor-pointer shadow-sm"
               >
                 <span>Rekap Bulanan Mitra</span>
@@ -294,12 +299,12 @@ const Dashboard = () => {
           </div>
 
           <div>
-            <p className="text-xs font-semibold text-stone-400">Nilai Pemakaian ({activePeriodLabel})</p>
+            <p className="text-xs font-semibold text-stone-400">{isDistribution ? 'Distribusi CK' : 'Pemakaian cabang'} ({activePeriodLabel})</p>
             <p className="text-xl sm:text-2xl font-extrabold text-white mt-1.5 tracking-tight">
-              Rp {nilaiPemakaianBulanIni.toLocaleString('id-ID')}
+              Rp {(isDistribution ? nilaiDistribusi : nilaiPemakaianBulanIni).toLocaleString('id-ID')}
             </p>
             <p className="text-[11px] text-stone-500 mt-0.5">
-              +{totalMasukBulanIni.toLocaleString('id-ID')} masuk / -{totalKeluarBulanIni.toLocaleString('id-ID')} keluar
+               {isDistribution ? 'Pengiriman ke cabang' : `Distribusi internal Rp ${nilaiDistribusi.toLocaleString('id-ID')}`}
             </p>
           </div>
 
@@ -310,7 +315,7 @@ const Dashboard = () => {
               <span className="text-xs font-normal text-stone-500">Peringatan</span>
             </p>
             <p className="text-[11px] text-stone-500 mt-0.5">
-              {user?.role !== 'STAF_CABANG' ? `Pada ${totalCabang} outlet cabang aktif` : 'Perlu pengajuan restock'}
+              {selectedOutletObj?.nama || (!isExecutive ? resolvedUserOutletName : `${totalCabang} cabang dan Central Kitchen`)}
             </p>
           </div>
 
@@ -558,7 +563,7 @@ const Dashboard = () => {
                 </button>
               )}
               <Link
-                to="/laporan"
+                to={reportLink}
                 className="text-xs font-bold text-[#F9610D] hover:underline flex items-center gap-1"
               >
                 <span>Buka Rekap Bulanan Lengkap</span>
@@ -574,7 +579,7 @@ const Dashboard = () => {
                   <th className="py-3 px-3">Unit / Cabang</th>
                   <th className="py-3 px-3 text-right">Valuasi Stok Saat Ini</th>
                   <th className="py-3 px-3 text-right">Arus {activePeriodLabel} (In / Out)</th>
-                  <th className="py-3 px-3 text-right">Nilai Konsumsi {activePeriodLabel}</th>
+                  <th className="py-3 px-3 text-right">Pemakaian / Distribusi {activePeriodLabel}</th>
                   <th className="py-3 px-3 text-center">Kesehatan Par-Stock</th>
                   <th className="py-3 px-3 text-center">Defect {activePeriodLabel}</th>
                 </tr>
@@ -617,7 +622,10 @@ const Dashboard = () => {
                         <span className={`font-bold ${isLight ? 'text-[#a43708]' : 'text-[#F9610D]'}`}>-{bp.keluar_bulan_ini.toLocaleString('id-ID')}</span>
                       </td>
                       <td className="py-3.5 px-3 text-right font-bold text-white font-mono">
-                        Rp {bp.nilai_keluar_bulan_ini.toLocaleString('id-ID')}
+                        Rp {(bp.tipe === 'PUSAT' ? bp.nilai_distribusi_bulan_ini : bp.nilai_pemakaian_bulan_ini)?.toLocaleString('id-ID')}
+                        <span className="block text-[10px] font-sans font-medium text-stone-400">
+                          {bp.tipe === 'PUSAT' ? 'Distribusi' : 'Pemakaian'}
+                        </span>
                       </td>
                       <td className="py-3.5 px-3 text-center whitespace-nowrap">
                         {bp.stok_kritis > 0 ? (

@@ -8,6 +8,21 @@ const demand = scoped => scoped
   : 'm.pemakaian';
 
 class AnalyticsService {
+  // Hanya bulan yang memiliki mutasi. Nilai nol tetap berbeda dari bulan tanpa catatan.
+  static async getMonthlyComparison(outletId = null) {
+    const scope = outletId ? 'm.outlet_id = $1' : "m.unit_aktif AND m.tipe = 'CABANG'";
+    const result = await pool.query(`
+      SELECT to_char(m.tanggal, 'YYYY-MM') AS periode,
+             COUNT(DISTINCT m.tanggal)::int AS hari,
+             SUM(${demand(outletId)} * COALESCE(m.harga_snapshot, p.harga, 0)) AS nilai
+      FROM ${classifiedMovements} m
+      JOIN products p ON p.id = m.product_id
+      WHERE ${scope}
+      GROUP BY 1 ORDER BY 1 DESC
+    `, outletId ? [outletId] : []);
+    return result.rows.map(row => ({ ...row, nilai: Number(row.nilai) }));
+  }
+
   /**
    * Menghitung Klasifikasi ABC (Hukum Pareto 80/20)
    * Kelas A: ~80% nilai persediaan

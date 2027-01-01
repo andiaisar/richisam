@@ -4,6 +4,8 @@
 
 Di laptop ini, `bash lokal.sh` mengingat mode terakhir. Periksa label **Data simulasi** di bagian atas halaman setelah login. Pilih **Desember 2026** atau **November 2026** di Dashboard untuk membandingkan tren. Pilihan bulan dan cabang ikut terbawa saat membuka Laporan. Pilih **Periode aktif** untuk kembali ke bulan mutasi terakhir unit tersebut.
 
+Untuk membandingkan bulan sebagai Owner, buka **Analitik & Prediksi (DSS) → Perbandingan Antarbulan**. Pilih **Seluruh Cabang (Konsolidasi)**, **3 bulan**, dan **Hingga Desember 2026**. Oktober belum memiliki data. Pada simulasi, pemakaian cabang naik dari Rp216.696.650 pada November menjadi Rp242.188.200 pada Desember, atau 11,76%. Angka ini membandingkan total bulanan untuk 30 dan 31 hari. Saat membandingkan bulan yang masih berjalan, periksa jumlah hari yang sudah tercatat.
+
 Pada simulasi Desember 2026, nilai pemakaian cabang Rp242.188.200 dan distribusi CK Rp239.861.650 disajikan terpisah. Arus keluar fisik tetap mencakup pengiriman dan pengurangan akibat defect. Di CK, grafik dan prediksi menunjukkan distribusi. Di outlet, keduanya menunjukkan pemakaian cabang.
 
 Untuk demo WMA, buka **Analitik & Prediksi → Prediksi Kebutuhan** sebagai Owner. Mode simulasi memilih **Mutasi terakhir** per barang dan lokasi. Mode asli memilih **Hari ini**. Gunakan **Pilih tanggal** untuk meninjau riwayat. Contohnya, acuan 31 Desember 2026 memakai data 18–31 Desember dan memprediksi 1 Januari 2027. Perhatikan jumlah hari tercatat dan label analisis historis. Pilihan ini terpisah dari filter bulan dashboard.

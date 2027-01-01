@@ -1,26 +1,37 @@
 import { useState, useEffect } from 'react';
 import { calendarDate } from '../utils/calendar';
 import axiosClient from '../api/axiosClient';
-import { LineChart, Search, Box, TrendingUp, AlertTriangle, Activity, BarChart3 } from 'lucide-react';
+import { LineChart, Search, Box, TrendingUp, AlertTriangle, Activity, BarChart3, CalendarRange } from 'lucide-react';
 import useAuthStore from '../store/useAuthStore';
 import toast from 'react-hot-toast';
 import VisualChartsSection from '../components/VisualChartsSection';
+import MonthlyComparison from '../components/MonthlyComparison';
 import SearchableProductSelect from '../components/SearchableProductSelect';
 
 const dateLabel = iso => new Date(iso + 'T00:00:00Z').toLocaleDateString('id-ID', {
   day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Makassar'
 });
 
+const tabs = [
+  { id: 'abc', label: 'Klasifikasi Kelas ABC', icon: Box },
+  { id: 'forecast', label: 'Prediksi Kebutuhan (Forecasting)', icon: TrendingUp },
+  { id: 'charts', label: 'Visual Analytics & Grafik Tren', icon: BarChart3 },
+  { id: 'monthly', label: 'Perbandingan Antarbulan', icon: CalendarRange },
+];
+
 const Analytics = () => {
   const { user } = useAuthStore();
   const isBranchLocked = user?.role === 'STAF_CABANG' || user?.role === 'ADMIN_GUDANG';
-  const [activeTab, setActiveTab] = useState('abc'); // 'abc', 'forecast', or 'charts'
+  const [activeTab, setActiveTab] = useState('abc');
   
   // Data State
   const [outlets, setOutlets] = useState([]);
-  const [chosenOutlet, setSelectedOutlet] = useState('');
-  const selectedOutlet = isBranchLocked ? String(user?.outlet_id || (user?.role === 'ADMIN_GUDANG' ? 1 : '')) : chosenOutlet;
-  
+  const [chosenOutlet, setSelectedOutlet] = useState(null);
+  const allowAll = activeTab === 'charts' || activeTab === 'monthly';
+  const firstOutlet = String(outlets[0]?.id ?? '');
+  const selection = allowAll ? chosenOutlet ?? (activeTab === 'monthly' ? '' : firstOutlet) : chosenOutlet || firstOutlet;
+  const selectedOutlet = isBranchLocked ? String(user?.outlet_id || (user?.role === 'ADMIN_GUDANG' ? 1 : '')) : selection;
+
   // ABC State
   const [abcData, setAbcData] = useState([]);
   const [abcSummary, setAbcSummary] = useState(null);
@@ -48,9 +59,6 @@ const Analytics = () => {
           const res = await axiosClient.get('/outlets?limit=1000');
           const list = (res?.data?.data || res?.data || []).filter(o => o.is_active !== false);
           setOutlets(list);
-          if (list.length > 0) {
-            setSelectedOutlet(list[0].id.toString());
-          }
         } catch { toast.error('Gagal memuat cabang'); }
       };
       fetchOutlets();
@@ -142,13 +150,14 @@ const Analytics = () => {
         
         {!isBranchLocked && (
           <div className="flex items-center gap-2">
-            <label className="text-sm font-semibold text-muted">Cabang:</label>
-            <select 
+            <label htmlFor="analytics-outlet" className="text-sm font-semibold text-muted">Cabang</label>
+            <select
+              id="analytics-outlet"
               value={selectedOutlet}
               onChange={(e) => setSelectedOutlet(e.target.value)}
-              className="bg-white border border-line text-ink text-sm rounded-lg focus:ring-richisam-orange focus:border-richisam-orange block p-2.5 shadow-sm font-semibold"
+              className="min-w-0 bg-white border border-line text-ink text-sm rounded-lg focus:ring-richisam-orange focus:border-richisam-orange block p-2.5 shadow-sm font-semibold"
             >
-              {activeTab === 'charts' && (
+              {allowAll && (
                 <option value="">Seluruh Cabang (Konsolidasi)</option>
               )}
               {outlets.map(o => (
@@ -159,39 +168,22 @@ const Analytics = () => {
         )}
       </div>
 
-      {/* TABS */}
-      <div className="flex flex-wrap gap-1 p-1.5 bg-cream/60 rounded-xl border border-line">
-        <button
-          onClick={() => {
-            if (!selectedOutlet && outlets.length > 0) setSelectedOutlet(outlets[0].id.toString());
-            setActiveTab('abc');
-          }}
-          className={`flex items-center gap-2 px-5 py-2.5 rounded-lg text-sm font-bold transition-all whitespace-nowrap ${
-            activeTab === 'abc' ? 'bg-richisam-orange text-white shadow-md' : 'text-muted hover:text-ink hover:bg-black/5'
-          }`}
-        >
-          <Box size={18} /> Klasifikasi Kelas ABC
-        </button>
-        <button
-          onClick={() => {
-            if (!selectedOutlet && outlets.length > 0) setSelectedOutlet(outlets[0].id.toString());
-            setActiveTab('forecast');
-          }}
-          className={`flex items-center gap-2 px-5 py-2.5 rounded-lg text-sm font-bold transition-all whitespace-nowrap ${
-            activeTab === 'forecast' ? 'bg-richisam-orange text-white shadow-md' : 'text-muted hover:text-ink hover:bg-black/5'
-          }`}
-        >
-          <TrendingUp size={18} /> Prediksi Kebutuhan (Forecasting)
-        </button>
-        <button
-          onClick={() => setActiveTab('charts')}
-          className={`flex items-center gap-2 px-5 py-2.5 rounded-lg text-sm font-bold transition-all whitespace-nowrap ${
-            activeTab === 'charts' ? 'bg-richisam-orange text-white shadow-md' : 'text-muted hover:text-ink hover:bg-black/5'
-          }`}
-        >
-          <BarChart3 size={18} /> Visual Analytics & Grafik Tren
-        </button>
+      <div className="grid grid-cols-2 xl:flex xl:justify-between gap-1 p-1.5 bg-cream/60 rounded-xl border border-line">
+        {tabs.map(({ id, label, icon: Icon }) => (
+          <button
+            key={id}
+            onClick={() => setActiveTab(id)}
+            aria-pressed={activeTab === id}
+            className={`flex items-center justify-center gap-2 px-2 sm:px-3 py-2.5 rounded-lg text-xs sm:text-sm font-bold transition-all ${
+              activeTab === id ? 'bg-richisam-orange text-white shadow-md' : 'text-muted hover:text-ink hover:bg-black/5'
+            }`}
+          >
+            <Icon size={18} className="hidden sm:block shrink-0" /> {label}
+          </button>
+        ))}
       </div>
+
+      {activeTab === 'monthly' && <MonthlyComparison outletId={selectedOutlet} isCK={isCK} />}
 
       {activeTab === 'abc' && (
         <div className="space-y-6">
@@ -416,10 +408,7 @@ const Analytics = () => {
       {activeTab === 'charts' && (
         <VisualChartsSection 
           initialOutletId={selectedOutlet}
-          onOutletChange={(val) => {
-            if (val) setSelectedOutlet(val);
-            else if (activeTab === 'charts') setSelectedOutlet('');
-          }}
+          onOutletChange={setSelectedOutlet}
           title="Visual Analytics Lanjutan"
           subtitle="Analisis grafik tren pemakaian harian, perputaran stok, dan arus logistik cabang"
         />

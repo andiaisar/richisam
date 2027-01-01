@@ -106,3 +106,31 @@ test('rekap otomatis mengikuti bulan terakhir cabang dan memisahkan nilai distri
     total_nilai_pemakaian: 500, total_nilai_distribusi: 400,
   });
 });
+
+test('perbandingan bulanan mempertahankan bulan bernilai nol dan tanggal lintas tahun', async () => {
+  pool.query.mockResolvedValueOnce({ rows: [
+    { periode: '2027-01', hari: 1, nilai: '0' },
+    { periode: '2026-12', hari: 31, nilai: '94000000.50' },
+  ] });
+  const result = await Analytics.getMonthlyComparison(7);
+  expect(pool.query.mock.calls[0][1]).toEqual([7]);
+  expect(result).toEqual([
+    { periode: '2027-01', hari: 1, nilai: 0 },
+    { periode: '2026-12', hari: 31, nilai: 94000000.5 },
+  ]);
+});
+
+test('perbandingan gabungan tanpa data mengembalikan daftar kosong', async () => {
+  pool.query.mockResolvedValueOnce({ rows: [] });
+  const res = { json: jest.fn() };
+  await require('../controllers/analyticsController').getMonthlyComparison({ query: {} }, res);
+  expect(pool.query.mock.calls[0][1]).toEqual([]);
+  expect(res.json).toHaveBeenCalledWith({ success: true, data: [] });
+});
+
+test.each(['0', 'abc', '2.5', ['1', '2'], '2147483648'])('tolak ID cabang tidak valid pada perbandingan (%p)', async outlet_id => {
+  const res = { status: jest.fn().mockReturnThis(), json: jest.fn() };
+  await require('../controllers/analyticsController').getMonthlyComparison({ query: { outlet_id } }, res);
+  expect(res.status).toHaveBeenCalledWith(400);
+  expect(pool.query).not.toHaveBeenCalled();
+});

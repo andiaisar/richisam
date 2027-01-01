@@ -60,6 +60,21 @@ const getDemandForecast = async (req, res) => {
   }
 };
 
+const getMonthlyComparison = async (req, res) => {
+  const { outlet_id } = req.query;
+  if (outlet_id !== undefined && (typeof outlet_id !== 'string' ||
+      !/^[1-9]\d*$/.test(outlet_id) || Number(outlet_id) > 2147483647)) {
+    return res.status(400).json({ error: 'ID cabang tidak valid' });
+  }
+  try {
+    const data = await AnalyticsService.getMonthlyComparison(outlet_id ? Number(outlet_id) : null);
+    res.json({ success: true, data });
+  } catch (error) {
+    console.error('getMonthlyComparison error:', error);
+    res.status(500).json({ error: 'Gagal mengambil perbandingan antarbulan' });
+  }
+};
+
 const getVisualCharts = async (req, res) => {
   try {
     const outlet_id = getTargetOutletId(req, req.query.outlet_id);
@@ -75,5 +90,6 @@ const getVisualCharts = async (req, res) => {
 module.exports = {
   getABCAnalysis,
   getDemandForecast,
+  getMonthlyComparison,
   getVisualCharts
 };

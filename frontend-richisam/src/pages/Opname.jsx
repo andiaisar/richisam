@@ -1,3 +1,4 @@
+import { calendarDate } from '../utils/calendar';
 import { useState, useEffect } from 'react';
 import axiosClient from '../api/axiosClient';
 import { 
@@ -28,7 +29,7 @@ const Opname = () => {
   
   // Create state
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
-  const [createData, setCreateData] = useState({ outlet_id: '', tanggal: new Date().toISOString().split('T')[0] });
+  const [createData, setCreateData] = useState({ outlet_id: '', tanggal: calendarDate() });
   const [creating, setCreating] = useState(false);
 
   // Detail/Edit state

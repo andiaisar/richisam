@@ -1,3 +1,4 @@
+import { calendarDate } from '../utils/calendar';
 import { useState, useEffect } from 'react';
 import axiosClient from '../api/axiosClient';
 import { PackageOpen, Save, RefreshCw, AlertCircle, FileText } from 'lucide-react';
@@ -6,7 +7,7 @@ import toast from 'react-hot-toast';
 const OpeningBalance = () => {
   const [outlets, setOutlets] = useState([]);
   const [selectedOutlet, setSelectedOutlet] = useState('');
-  const [tanggal, setTanggal] = useState(new Date().toISOString().split('T')[0]);
+  const [tanggal, setTanggal] = useState(calendarDate());
   
   const [products, setProducts] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -43,7 +44,7 @@ const OpeningBalance = () => {
       });
       // Tampilkan tanggal stok awal yang tersimpan (terbaru); jika belum ada, pakai hari ini
       const savedDates = savedBalances.map(b => b.tanggal).filter(Boolean).sort();
-      setTanggal(savedDates.length ? savedDates[savedDates.length - 1] : new Date().toISOString().split('T')[0]);
+      setTanggal(savedDates.length ? savedDates[savedDates.length - 1] : calendarDate());
 
       const initialItems = {};
       prodList.forEach(p => {

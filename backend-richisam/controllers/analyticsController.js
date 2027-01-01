@@ -1,3 +1,4 @@
+const { calendarDate } = require('../utils/shiftClock');
 const AnalyticsService = require('../services/analyticsService');
 
 const getTargetOutletId = (req, queryOutletId) => {
@@ -20,10 +21,8 @@ const getABCAnalysis = async (req, res) => {
     let eDate = end_date;
     if (!sDate || !eDate) {
       const today = new Date();
-      eDate = today.toISOString().split('T')[0];
-      const thirtyDaysAgo = new Date();
-      thirtyDaysAgo.setDate(today.getDate() - 30);
-      sDate = thirtyDaysAgo.toISOString().split('T')[0];
+      eDate = calendarDate(today);
+      sDate = calendarDate(today, -29);
     }
 
     const result = await AnalyticsService.getABCAnalysis(targetOutletId, sDate, eDate);

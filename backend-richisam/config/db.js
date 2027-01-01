@@ -1,4 +1,6 @@
-const { Pool } = require('pg');
+const { Pool, types } = require('pg');
+// DATE adalah tanggal kalender tanpa jam. Pertahankan YYYY-MM-DD saat serialisasi JSON.
+types.setTypeParser(types.builtins.DATE, value => value);
 require('dotenv').config();
 
 const poolConfig = process.env.DATABASE_URL

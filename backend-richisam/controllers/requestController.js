@@ -113,7 +113,6 @@ exports.emergencyRequest = async (req, res) => {
 
     const parsed = emergencySchema.safeParse(req.body);
     if (!parsed.success) {
-      console.error('Zod Error Payload:', req.body);
       console.error('Zod Error:', parsed.error.format());
       return res.status(400).json({ success: false, message: 'Validasi gagal', data: parsed.error.format() });
     }

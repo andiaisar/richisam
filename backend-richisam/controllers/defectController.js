@@ -1,5 +1,6 @@
 const { z } = require('zod');
 const pool = require('../config/db');
+const { boundOutletId } = require('../middlewares/authMiddleware');
 const DefectService = require('../services/defectService');
 const AuditService = require('../services/auditService');
 const multer = require('multer');
@@ -92,7 +93,7 @@ exports.getDefects = async (req, res) => {
 
 exports.reportDefect = async (req, res) => {
   try {
-    const outlet_id = req.user.role === 'STAF_CABANG' ? req.user.outlet_id : (req.body.outlet_id || req.user.outlet_id);
+    const outlet_id = boundOutletId(req.user) ?? (req.body.outlet_id || req.user.outlet_id);
     if (!outlet_id) return res.status(400).json({ success: false, message: 'outlet_id diperlukan' });
 
     const parsed = defectSchema.safeParse(req.body);
@@ -132,7 +133,7 @@ exports.reportDefect = async (req, res) => {
 
     if (parsed.data.batch_id) {
       try {
-        const batchRes = await pool.query('DELETE FROM product_batches WHERE id = $1 RETURNING batch_no', [parsed.data.batch_id]);
+        const batchRes = await pool.query('DELETE FROM product_batches WHERE id = $1 AND outlet_id = $2 AND product_id = $3 RETURNING batch_no', [parsed.data.batch_id, outlet_id, parsed.data.product_id]);
         if (batchRes.rows[0]?.batch_no) {
           await pool.query(
             `DELETE FROM notifications WHERE tipe = 'KADALUARSA' AND is_read = false AND pesan LIKE $1`,

@@ -1,3 +1,4 @@
+const { currentShift } = require('../utils/shiftClock');
 const { boundOutletId } = require('../middlewares/authMiddleware');
 const ShiftService = require('../services/shiftService');
 const pool = require('../config/db');
@@ -5,8 +6,9 @@ const pool = require('../config/db');
 exports.getOutletsStatus = async (req, res) => {
   try {
     let { tanggal, shift } = req.query;
-    if (!tanggal) tanggal = new Date().toISOString().split('T')[0];
-    if (!shift) shift = 'PAGI';
+    const current = currentShift();
+    if (!tanggal) tanggal = current.tanggal;
+    if (!shift) shift = current.shift;
 
     const list = await ShiftService.getOutletsStatus(tanggal, shift);
     res.json({
@@ -37,13 +39,9 @@ exports.getShiftSummary = async (req, res) => {
       outlet_id = firstOutlet.rows[0]?.id;
     }
 
-    if (!tanggal) {
-      tanggal = new Date().toISOString().split('T')[0];
-    }
-
-    if (!shift) {
-      shift = 'PAGI';
-    }
+    const current = currentShift();
+    if (!tanggal) tanggal = current.tanggal;
+    if (!shift) shift = current.shift;
 
     const summary = await ShiftService.getShiftSummary(outlet_id, tanggal, shift);
     res.json({

@@ -700,7 +700,7 @@ describe('Pengujian Menyeluruh Seluruh Fitur & Keamanan RichiStock', () => {
         }) // products
         .mockResolvedValueOnce({
           rows: [
-            { product_id: 5, qty_current: 15 },
+            { product_id: 5, qty_current: 12 },
             { product_id: 7, qty_current: 15 }
           ]
         }) // stocksRes
@@ -715,7 +715,9 @@ describe('Pengujian Menyeluruh Seluruh Fitur & Keamanan RichiStock', () => {
               keluar: 10,
               sak: 15,
               harga_snapshot: 18000
-            }
+            },
+            { product_id: 5, tanggal: '2026-10-18', shift: 'SORE', saw: 15, masuk: 0, keluar: 2, sak: 13, harga_snapshot: null },
+            { product_id: 5, tanggal: '2026-10-18', shift: 'MIDNIGHT', saw: 13, masuk: 0, keluar: 1, sak: 12, harga_snapshot: 17000 }
           ]
         }) // mutations
         .mockResolvedValueOnce({
@@ -747,7 +749,8 @@ describe('Pengujian Menyeluruh Seluruh Fitur & Keamanan RichiStock', () => {
 
       // Cek TANGGAL 1: GULA tidak punya mutasi di Tanggal 1, SAW harus mulai dari 20 (firstSaw) dan SAK tidak jatuh ke 0
       const wsDay1 = wb.getWorksheet('TANGGAL 1');
-      expect(wsDay1.getCell('D4').value).toBe(20);
+      expect(wsDay1.getCell('I4').value).toBe(20);
+      expect(wsDay1.getCell('D4').value).toEqual({ formula: 'P4', result: 20 });
       expect(wsDay1.getCell('F4').value).toEqual({ formula: 'D4+E4', result: 20 });
       expect(wsDay1.getCell('G4').value.formula).toBe('D4+E4-F4');
       expect(wsDay1.getCell('H4').value.formula).toBe('G4*C4');
@@ -759,12 +762,20 @@ describe('Pengujian Menyeluruh Seluruh Fitur & Keamanan RichiStock', () => {
       expect(wsDay18.getCell('L4').value).toEqual({ formula: 'I4+J4-K4', result: 10 }); // Keluar Pagi = 10
       expect(wsDay18.getCell('M4').value).toEqual({ formula: 'L4*C4', result: 180000 }); // Total Harga Pagi = 10 * 18000
 
+      expect(wsDay18.getCell('N4').value).toEqual({ formula: 'K4', result: 15 });
+      expect(wsDay18.getCell('D4').value).toEqual({ formula: 'P4', result: 13 });
+      expect(wsDay18.getCell('H4').value).toEqual({ formula: 'G4*17000', result: 17000 });
+      expect(wsDay18.getCell('S4').result).toBe(13);
+      expect(wsDay18.getCell('T4').value).toEqual({ formula: 'F4', result: 12 });
+      expect(wb.getWorksheet('TANGGAL 19').getCell('I4').value).toEqual({ formula: "'TANGGAL 18'!F4", result: 12 });
+      expect(wb.getWorksheet('REKAP BULANAN').getCell('H4').value).toBe(233000);
+
       // Cek Sheet STOK OPNAME:
-      // Baris 4 (GULA): tanpa selisih tercatat -> jumlah sinkron ke stok aktual 15,
+      // Baris 4 (GULA): tanpa selisih tercatat -> jumlah sinkron ke stok akhir 12,
       // tetapi HARGA tetap harga_snapshot dokumen FINAL (harga saat opname), tidak ditimpa harga master
       const wsOpn = wb.getWorksheet('STOK OPNAME');
-      expect(wsOpn.getCell('C4').value).toBe(15); // SISTEM
-      expect(wsOpn.getCell('D4').value).toBe(15); // FISIK
+      expect(wsOpn.getCell('C4').value).toBe(12); // SISTEM
+      expect(wsOpn.getCell('D4').value).toBe(12); // FISIK
       expect(wsOpn.getCell('E4').value.formula).toBe('D4-C4'); // SELISIH
       expect(wsOpn.getCell('F4').value).toBe(18); // HARGA = harga_snapshot opname, bukan harga master 18000
       expect(wsOpn.getCell('G4').value.formula).toBe('E4*F4'); // NILAI SELISIH

@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import axiosClient from '../api/axiosClient';
-import { LineChart, Search, Box, TrendingUp, AlertTriangle, ChevronRight, Activity, BarChart3 } from 'lucide-react';
+import { LineChart, Search, Box, TrendingUp, AlertTriangle, Activity, BarChart3 } from 'lucide-react';
 import useAuthStore from '../store/useAuthStore';
 import toast from 'react-hot-toast';
 import VisualChartsSection from '../components/VisualChartsSection';
@@ -31,13 +31,13 @@ const Analytics = () => {
     if (!isBranchLocked) {
       const fetchOutlets = async () => {
         try {
-          const res = await axiosClient.get('/outlets');
-          const list = res?.data?.data || res?.data || [];
+          const res = await axiosClient.get('/outlets?limit=1000');
+          const list = (res?.data?.data || res?.data || []).filter(o => o.is_active !== false);
           setOutlets(list);
           if (list.length > 0) {
             setSelectedOutlet(list[0].id.toString());
           }
-        } catch (e) {}
+        } catch { toast.error('Gagal memuat cabang'); }
       };
       fetchOutlets();
     } else {
@@ -52,10 +52,10 @@ const Analytics = () => {
         if (list.length > 0) {
           setSelectedProduct(prev => prev || list[0].id.toString());
         }
-      } catch (e) {}
+      } catch { toast.error('Gagal memuat produk'); }
     };
     fetchProducts();
-  }, [user]);
+  }, [user, isBranchLocked]);
 
   // Fetch ABC Data
   useEffect(() => {
@@ -68,7 +68,7 @@ const Analytics = () => {
         });
         setAbcData(res?.data || []);
         setAbcSummary(res?.summary || null);
-      } catch (e) {
+      } catch {
         toast.error('Gagal mengambil data klasifikasi ABC');
       } finally {
         setAbcLoading(false);
@@ -81,23 +81,28 @@ const Analytics = () => {
 
   // Fetch Forecast Data
   useEffect(() => {
+    const controller = new AbortController();
     const fetchForecast = async () => {
       if (!selectedOutlet || !selectedProduct) return;
       try {
         setForecastLoading(true);
         const res = await axiosClient.get('/analytics/forecast', {
+          signal: controller.signal,
           params: { outlet_id: selectedOutlet, product_id: selectedProduct, history_days: 14 }
         });
-        setForecastData(res);
-      } catch (e) {
+        if (!controller.signal.aborted) setForecastData(res);
+      } catch {
+        if (controller.signal.aborted) return;
+        setForecastData(null);
         toast.error('Gagal memuat prediksi');
       } finally {
-        setForecastLoading(false);
+        if (!controller.signal.aborted) setForecastLoading(false);
       }
     };
     if (activeTab === 'forecast' && selectedProduct) {
       fetchForecast();
     }
+    return () => controller.abort();
   }, [selectedOutlet, selectedProduct, activeTab]);
 
   const filteredAbc = abcData.filter(item => 
@@ -178,7 +183,7 @@ const Analytics = () => {
                 <div className="absolute top-0 right-0 p-4 opacity-5">
                   <Activity size={80} />
                 </div>
-                <p className="text-sm font-bold text-muted uppercase tracking-wider mb-1">Total Nilai Persediaan</p>
+                <p className="text-sm font-bold text-muted uppercase tracking-wider mb-1">Nilai Pemakaian</p>
                 <h3 className="text-2xl font-black text-ink">Rp {abcSummary.total_nilai.toLocaleString('id-ID')}</h3>
                 <p className="text-xs text-muted mt-2 font-medium">Dari 30 Hari Terakhir</p>
               </div>
@@ -294,6 +299,11 @@ const Analytics = () => {
             <div className="bg-white border border-line rounded-2xl p-16 flex flex-col items-center justify-center shadow-sm">
               <Activity size={32} className="text-richisam-orange animate-spin mb-3" />
               <p className="text-muted font-medium">Menghitung model forecasting (WMA)...</p>
+            </div>
+          ) : forecastData?.history_used === 0 ? (
+            <div className="bg-white border border-line rounded-2xl p-10 text-center shadow-sm">
+              <h3 className="text-lg font-bold text-ink">Belum ada data untuk prediksi</h3>
+              <p className="mt-2 text-muted">Tidak ada mutasi barang ini di cabang terpilih dalam 14 hari terakhir. Pilih barang atau cabang lain.</p>
             </div>
           ) : forecastData ? (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">

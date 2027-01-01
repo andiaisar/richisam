@@ -1,3 +1,4 @@
+const { calendarDate } = require('../utils/shiftClock');
 const pool = require('../config/db');
 
 class AnalyticsService {
@@ -17,7 +18,7 @@ class AnalyticsService {
     const query = `
       SELECT p.id, p.kode, p.nama, p.harga, p.satuan,
              SUM(m.keluar) as total_keluar,
-             (SUM(m.keluar) * p.harga) as total_nilai
+             (SUM(m.keluar * COALESCE(m.harga_snapshot, p.harga, 0))) as total_nilai
       FROM products p
       JOIN stock_mutations m ON p.id = m.product_id
       WHERE m.tanggal >= $1 AND m.tanggal <= $2
@@ -34,7 +35,7 @@ class AnalyticsService {
     let cumulative = 0;
     const result = items.map((item, index) => {
       const nilai = parseFloat(item.total_nilai);
-      const percentage = (nilai / grandTotal) * 100;
+      const percentage = grandTotal > 0 ? (nilai / grandTotal) * 100 : 0;
       cumulative += percentage;
       
       let klasifikasi = 'C';
@@ -79,15 +80,15 @@ class AnalyticsService {
       SELECT tanggal, SUM(keluar) as total_keluar
       FROM stock_mutations
       WHERE outlet_id = $1 AND product_id = $2
-        AND tanggal >= CURRENT_DATE - ($3 * INTERVAL '1 day')
-        AND tanggal <= CURRENT_DATE
+        AND tanggal BETWEEN $4::date - ($3::int - 1) AND $4::date
       GROUP BY tanggal
       ORDER BY tanggal ASC
     `;
     
-    const res = await pool.query(query, [outlet_id, product_id, safeDays]);
+    const today = new Date();
+    const res = await pool.query(query, [outlet_id, product_id, safeDays, calendarDate(today)]);
     const history = res.rows.map(row => ({
-      tanggal: row.tanggal.toISOString().split('T')[0],
+      tanggal: row.tanggal instanceof Date ? calendarDate(row.tanggal) : row.tanggal,
       actual_keluar: parseInt(row.total_keluar)
     }));
     
@@ -124,9 +125,7 @@ class AnalyticsService {
     }
 
     // Hari besok
-    const besok = new Date();
-    besok.setDate(besok.getDate() + 1);
-    const tglBesok = besok.toISOString().split('T')[0];
+    const tglBesok = calendarDate(today, 1);
     
     return {
       history_used: history.length,
@@ -157,7 +156,7 @@ class AnalyticsService {
     const fastMovingQuery = `
       SELECT p.id, p.nama, p.satuan, p.harga,
              SUM(m.keluar) as total_keluar,
-             (SUM(m.keluar) * COALESCE(p.harga, 0)) as total_nilai
+             (SUM(m.keluar * COALESCE(m.harga_snapshot, p.harga, 0))) as total_nilai
       FROM stock_mutations m
       JOIN products p ON m.product_id = p.id
       WHERE 1=1 ${outletCondition}
@@ -198,7 +197,7 @@ class AnalyticsService {
       const dateMap = new Map();
       for (const row of trendRes.rows) {
         const dStr = row.tanggal instanceof Date
-          ? row.tanggal.toISOString().split('T')[0]
+          ? calendarDate(row.tanggal)
           : String(row.tanggal).split('T')[0];
         const dateObj = new Date(dStr + 'T00:00:00');
         const label = dateObj.toLocaleDateString('id-ID', { day: 'numeric', month: 'short' });
@@ -215,19 +214,6 @@ class AnalyticsService {
         entry[itemLabel] = (entry[itemLabel] || 0) + (parseInt(row.qty, 10) || 0);
       }
       dailyTrends = Array.from(dateMap.values());
-
-      // Jika baru ada 1 tanggal mutasi, tambahkan titik baseline H-1 (nilai 0) agar AreaChart tetap membentuk garis & area visual
-      if (dailyTrends.length === 1 && dailyTrends[0].rawDate) {
-        const firstDate = new Date(dailyTrends[0].rawDate + 'T00:00:00');
-        firstDate.setDate(firstDate.getDate() - 1);
-        const prevRaw = firstDate.toISOString().split('T')[0];
-        const prevLabel = firstDate.toLocaleDateString('id-ID', { day: 'numeric', month: 'short' });
-        const baselineEntry = { tanggal: prevLabel, rawDate: prevRaw };
-        for (const sName of top3Labels) {
-          baselineEntry[sName] = 0;
-        }
-        dailyTrends.unshift(baselineEntry);
-      }
     }
 
     // 3. Category Distribution (Item count, Normalized Stock in main unit, Raw Stock & Total Value per outlet)
@@ -246,6 +232,7 @@ class AnalyticsService {
         COALESCE(SUM(s.qty_current * COALESCE(p.harga, 0)), 0) as total_nilai
       FROM products p
       LEFT JOIN stocks s ON p.id = s.product_id ${outletStockCondition}
+        AND s.outlet_id IN (SELECT id FROM outlets WHERE is_active)
       WHERE p.is_active = true
       GROUP BY p.kategori
       ORDER BY total_stok DESC, total_nilai DESC, total_item DESC

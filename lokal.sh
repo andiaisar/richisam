@@ -12,6 +12,24 @@ done
 export PGDATA="${XDG_DATA_HOME:-$HOME/.local/share}/richisam/pgdata"
 export PGHOST="$PGDATA" PGPORT=5432 PGUSER="$(id -un)" PGDATABASE=postgres
 unset PGSERVICE PGHOSTADDR
+mode_file="${PGDATA%/*}/mode-lokal"
+mode=asli
+if [[ -f "$mode_file" ]]; then mode=$(<"$mode_file"); fi
+case "${1:-}" in
+  --simulasi) mode=simulasi ;;
+  --asli) mode=asli ;;
+  '') ;;
+  *) echo "Gunakan bash lokal.sh [--asli|--simulasi]" >&2; exit 1 ;;
+esac
+case "$mode" in
+  simulasi) export PGDATABASE=richisam_simulasi ;;
+  asli) ;;
+  *) echo "Mode lokal tidak dikenal. Pilih --asli atau --simulasi." >&2; exit 1 ;;
+esac
+if [[ "$mode" == simulasi && ! -f "$PGDATA/PG_VERSION" ]]; then
+  echo "Database simulasi belum tersedia di laptop ini." >&2
+  exit 1
+fi
 if [[ ! -f "$PGDATA/PG_VERSION" ]]; then
   initdb -D "$PGDATA" --auth-local=peer --auth-host=reject --encoding=UTF8 --locale=C >/dev/null
 fi
@@ -44,7 +62,13 @@ cleanup() {
 }
 if pg_ctl -D "$PGDATA" status >/dev/null; then
   if app_running; then
-    echo "Richisam sudah berjalan. Buka $web_url"
+    active=asli
+    if [[ -f "$mode_file" ]]; then active=$(<"$mode_file"); fi
+    if [[ "$active" != "$mode" ]]; then
+      echo "Mode $active sedang berjalan. Tekan Ctrl+C di terminal sebelumnya, lalu jalankan bash lokal.sh --$mode."
+      exit 1
+    fi
+    echo "Richisam sudah berjalan (mode $mode). Buka $web_url"
     exit 0
   fi
   echo "Menggunakan PostgreSQL Richisam yang sudah aktif."
@@ -56,11 +80,13 @@ trap cleanup EXIT
 trap 'exit 130' INT TERM
 
 # Lewati bagian DROP pada skema. Isi contoh hanya pada database kosong.
-if [[ "$(psql -XAt -c "SELECT count(*) FROM pg_tables WHERE schemaname = 'public'")" == 0 ]]; then
+if [[ "$mode" == asli && "$(psql -XAt -c "SELECT count(*) FROM pg_tables WHERE schemaname = 'public'")" == 0 ]]; then
   sed -n '/^CREATE TYPE outlet_tipe_enum/,$p' backend-richisam/db/supabase_complete_schema.sql |
     psql -Xq -v ON_ERROR_STOP=1 --single-transaction -f -
 fi
 psql -Xq -v ON_ERROR_STOP=1 -c 'SELECT id FROM users LIMIT 0' >/dev/null
+printf '%s\n' "$mode" > "$mode_file"
+echo "Richisam lokal menggunakan mode $mode ($PGDATABASE)."
 
 # DATABASE_URL kosong mencegah dotenv memilih koneksi cloud dari .env.
 (
@@ -77,6 +103,7 @@ api_pid=$!
 (
   cd frontend-richisam
   export VITE_API_URL="$api_url/api"
+  export VITE_MODE_LOKAL="$mode"
   exec node node_modules/vite/bin/vite.js --host 127.0.0.1 --port 5174 --strictPort
 ) &
 web_pid=$!

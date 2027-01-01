@@ -1,3 +1,4 @@
+import { calendarDate } from '../utils/calendar';
 import { useEffect, useState } from 'react';
 import axiosClient from '../api/axiosClient';
 import {
@@ -68,7 +69,7 @@ const Dashboard = () => {
       .then((res) => {
         const list = res?.data?.data || res?.data || [];
         const arr = Array.isArray(list) ? list : [];
-        setOutlets(arr);
+        setOutlets(arr.filter(o => o.is_active !== false));
         if (user?.outlet_id && !user?.outlet_name) {
           const matched = arr.find((o) => Number(o.id) === Number(user.outlet_id));
           if (matched?.nama) {
@@ -80,6 +81,7 @@ const Dashboard = () => {
   }, [user?.outlet_id, user?.outlet_name, updateUser]);
 
   useEffect(() => {
+    let cancelled = false;
     const fetchDashboardData = async () => {
       try {
         setLoading(true);
@@ -104,9 +106,8 @@ const Dashboard = () => {
           axiosClient.get(`/batches/summary${outletQuery}`).catch(() => ({ data: { data: null } }))
         ]);
 
-        if (statsRes) {
-          setStats(statsRes.data || statsRes);
-        }
+        if (cancelled) return;
+        setStats(statsRes ? (statsRes.data || statsRes) : null);
 
         const rawLowList = Array.isArray(lowRes?.data) ? lowRes.data : (lowRes?.data?.data || []);
         const filteredLowList =
@@ -128,11 +129,12 @@ const Dashboard = () => {
       } catch (error) {
         console.error('Failed to fetch dashboard data', error);
       } finally {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       }
     };
 
     fetchDashboardData();
+    return () => { cancelled = true; };
   }, [isExecutive, selectedOutletId, selectedPeriod]);
 
   if (loading && !stats) {
@@ -144,6 +146,12 @@ const Dashboard = () => {
         </div>
       </div>
     );
+  }
+
+  if (!stats) {
+    return <p role="alert" className="rounded-2xl border border-line bg-white p-6">
+      Ringkasan gagal dimuat. Periksa koneksi backend dan muat ulang halaman.
+    </p>;
   }
 
   const branchPerformance = stats?.branch_performance || [];
@@ -174,9 +182,21 @@ const Dashboard = () => {
 
   const selectedOutletObj = outlets.find((o) => String(o.id) === String(selectedOutletId));
 
-  const activeMonthNum = stats?.active_period?.bulan || (new Date().getMonth() + 1);
-  const activeYearNum = stats?.active_period?.tahun || new Date().getFullYear();
-  const activePeriodLabel = `${MONTH_NAMES_ID[activeMonthNum] || 'Bulan Ini'} ${activeYearNum}`;
+  const now = calendarDate();
+  const [year, month] = now.split('-').map(Number);
+  const latest = stats.latest_period || now.slice(0, 7);
+  const chartPeriod = selectedPeriod || latest;
+  const periodLabel = value => {
+    const [y, m] = value.split('-');
+    return `${MONTH_NAMES_ID[Number(m)]} ${y}`;
+  };
+  const activePeriodLabel = periodLabel(chartPeriod);
+  // Tawarkan 12 bulan terakhir serta seluruh bulan yang memiliki mutasi.
+  const recent = Array.from({ length: 12 }, (_, i) =>
+    new Date(Date.UTC(year, month - 1 - i, 1)).toISOString().slice(0, 7)
+  );
+  const periods = [...new Set([...recent, ...(stats.periods || []), selectedPeriod])]
+    .filter(Boolean).sort().reverse();
 
   const totalProduk = stats?.total_produk || 0;
   const totalCabang = stats?.total_cabang || 0;
@@ -222,10 +242,8 @@ const Dashboard = () => {
               value={selectedPeriod}
               onChange={setSelectedPeriod}
               options={[
-                { value: '', label: `Periode Aktif (${activePeriodLabel})` },
-                { value: '2026-11', label: 'November 2026' },
-                { value: '2026-10', label: 'Oktober 2026' },
-                { value: '2026-09', label: 'September 2026' },
+                { value: '', label: `Periode Aktif (${periodLabel(latest)})` },
+                ...periods.map(value => ({ value, label: periodLabel(value) })),
               ]}
             />
 
@@ -485,7 +503,7 @@ const Dashboard = () => {
                   </span>
                 ) : (
                   <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
-                    Bulan Ini
+                    {activePeriodLabel}
                   </span>
                 )}
               </div>
@@ -495,7 +513,7 @@ const Dashboard = () => {
                   : `${opnSummary.total_final_bulan_ini} Opname Final`}
               </p>
               <p className="text-xs text-stone-400 mt-1.5">
-                <strong className="text-stone-200">{opnSummary.total_final_bulan_ini} Final</strong> bulan ini •{' '}
+                <strong className="text-stone-200">{opnSummary.total_final_bulan_ini} Final</strong> •{' '}
                 <strong className="text-emerald-400">{opnSummary.shift_closed_hari_ini} Shift</strong> tutup buku hari ini
               </p>
             </div>
@@ -555,10 +573,10 @@ const Dashboard = () => {
                 <tr className="border-b border-[#2D241E] text-stone-400 text-[11px] uppercase tracking-wider">
                   <th className="py-3 px-3">Unit / Cabang</th>
                   <th className="py-3 px-3 text-right">Valuasi Stok Saat Ini</th>
-                  <th className="py-3 px-3 text-right">Arus Bulan Ini (In / Out)</th>
-                  <th className="py-3 px-3 text-right">Nilai Konsumsi Bulan Ini</th>
+                  <th className="py-3 px-3 text-right">Arus {activePeriodLabel} (In / Out)</th>
+                  <th className="py-3 px-3 text-right">Nilai Konsumsi {activePeriodLabel}</th>
                   <th className="py-3 px-3 text-center">Kesehatan Par-Stock</th>
-                  <th className="py-3 px-3 text-center">Defect Bulan Ini</th>
+                  <th className="py-3 px-3 text-center">Defect {activePeriodLabel}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#241C18]">
@@ -573,15 +591,15 @@ const Dashboard = () => {
                       title="Klik untuk memfilter Dashboard ke unit ini"
                       className={`cursor-pointer transition-colors ${
                         isSelectedRow
-                          ? 'bg-[#F9610D]/10 hover:bg-[#F9610D]/15'
+                          ? 'bg-richisam-orange/10 hover:bg-richisam-orange/15'
                           : 'hover:bg-white/[0.03]'
                       }`}
                     >
                       <td className="py-3.5 px-3">
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                           <span className="font-bold text-white">{bp.nama}</span>
                           {isSelectedRow && (
-                            <span className="px-2 py-0.5 rounded-full bg-[#F9610D] text-white text-[10px] font-extrabold uppercase tracking-wider">
+                            <span className="inline-flex shrink-0 whitespace-nowrap px-2.5 py-1 rounded-full bg-[#b43b08] text-[#fff] text-[10px] font-extrabold uppercase tracking-wider leading-tight">
                               Sedang Dipantau
                             </span>
                           )}
@@ -596,12 +614,12 @@ const Dashboard = () => {
                       <td className="py-3.5 px-3 text-right font-mono">
                         <span className="text-emerald-400 font-bold">+{bp.masuk_bulan_ini.toLocaleString('id-ID')}</span>
                         {' / '}
-                        <span className="text-[#F9610D] font-bold">-{bp.keluar_bulan_ini.toLocaleString('id-ID')}</span>
+                        <span className={`font-bold ${isLight ? 'text-[#a43708]' : 'text-[#F9610D]'}`}>-{bp.keluar_bulan_ini.toLocaleString('id-ID')}</span>
                       </td>
                       <td className="py-3.5 px-3 text-right font-bold text-white font-mono">
                         Rp {bp.nilai_keluar_bulan_ini.toLocaleString('id-ID')}
                       </td>
-                      <td className="py-3.5 px-3 text-center">
+                      <td className="py-3.5 px-3 text-center whitespace-nowrap">
                         {bp.stok_kritis > 0 ? (
                           <span className="px-2.5 py-0.5 rounded-full bg-rose-500/15 text-rose-400 border border-rose-500/30 text-[11px] font-bold">
                             {bp.stok_kritis} Item Kritis
@@ -632,7 +650,7 @@ const Dashboard = () => {
 
       <VisualChartsSection
         initialOutletId={selectedOutletId}
-        selectedPeriod={selectedPeriod}
+        selectedPeriod={chartPeriod}
         onOutletChange={(val) => setSelectedOutletId(val)}
       />
 

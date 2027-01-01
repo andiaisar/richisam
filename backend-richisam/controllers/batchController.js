@@ -1,3 +1,4 @@
+const { calendarDate } = require('../utils/shiftClock');
 const pool = require('../config/db');
 const AuditService = require('../services/auditService');
 const NotificationService = require('../services/notificationService');
@@ -106,7 +107,7 @@ exports.createBatch = async (req, res) => {
     if (!isIntAtLeast(qty, 1)) {
       return res.status(400).json({ success: false, message: 'Jumlah batch harus bilangan bulat lebih dari 0' });
     }
-    const tglMasuk = tanggal_masuk || new Date().toISOString().split('T')[0];
+    const tglMasuk = tanggal_masuk || calendarDate();
     if (!isValidDateString(tglMasuk) || !isValidDateString(expired_date)) {
       return res.status(400).json({ success: false, message: 'Tanggal masuk / tanggal kadaluarsa tidak valid (format YYYY-MM-DD)' });
     }

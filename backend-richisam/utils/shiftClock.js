@@ -30,4 +30,12 @@ const currentShift = (now = new Date()) => {
   return { tanggal: `${prev.getUTCFullYear()}-${pad(prev.getUTCMonth() + 1)}-${pad(prev.getUTCDate())}`, shift: 'MIDNIGHT' };
 };
 
-module.exports = { currentShift, APP_TIMEZONE };
+// Tanggal kalender untuk laporan dan batch, terpisah dari tanggal operasional MIDNIGHT.
+function calendarDate(now = new Date(), offsetDays = 0) {
+  const date = new Intl.DateTimeFormat('sv-SE', { timeZone: APP_TIMEZONE }).format(now);
+  const day = new Date(date + 'T00:00:00Z');
+  day.setUTCDate(day.getUTCDate() + offsetDays);
+  return day.toISOString().slice(0, 10);
+}
+
+module.exports = { currentShift, APP_TIMEZONE, calendarDate };

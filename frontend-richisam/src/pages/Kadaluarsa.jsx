@@ -1,3 +1,4 @@
+import { calendarDate } from '../utils/calendar';
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import axiosClient from '../api/axiosClient';
@@ -35,7 +36,7 @@ const Kadaluarsa = () => {
     outlet_id: '',
     batch_no: '',
     qty: '',
-    tanggal_masuk: new Date().toISOString().split('T')[0],
+    tanggal_masuk: calendarDate(),
     expired_date: '',
     catatan: ''
   });
@@ -100,15 +101,15 @@ const Kadaluarsa = () => {
     nextWeek.setDate(today.getDate() + 5);
 
     const randomNum = Math.floor(100 + Math.random() * 900);
-    const dateStr = today.toISOString().slice(2, 10).replace(/-/g, '');
+    const dateStr = calendarDate(today).slice(2).replace(/-/g, '');
 
     setFormData({
       product_id: products[0]?.id || '',
       outlet_id: user?.role === 'STAF_CABANG' ? user.outlet_id.toString() : (selectedOutlet || outlets[0]?.id || ''),
       batch_no: `BCH-${dateStr}-${randomNum}`,
       qty: '10',
-      tanggal_masuk: today.toISOString().split('T')[0],
-      expired_date: nextWeek.toISOString().split('T')[0],
+      tanggal_masuk: calendarDate(today),
+      expired_date: calendarDate(nextWeek),
       catatan: ''
     });
     setIsModalOpen(true);

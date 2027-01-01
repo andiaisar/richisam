@@ -569,6 +569,11 @@ const DashboardLayout = () => {
           </div>
 
           <div className="flex items-center gap-2 sm:gap-4">
+            {import.meta.env.VITE_MODE_LOKAL === 'simulasi' && (
+              <span className="shrink-0 rounded-full border border-amber-400/50 bg-amber-100 px-2 py-1 text-xs font-semibold text-amber-900">
+                <span className="hidden sm:inline">Data </span>simulasi
+              </span>
+            )}
             <span className="hidden md:inline text-xs text-stone-400 font-medium">{today}</span>
             <span className="hidden md:block w-px h-5 bg-[#2D241E]" />
 

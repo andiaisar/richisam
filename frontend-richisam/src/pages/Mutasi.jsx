@@ -1,3 +1,4 @@
+import { operationalShift } from '../utils/calendar';
 import { useState, useEffect, useRef } from 'react';
 import axiosClient from '../api/axiosClient';
 import { ArrowLeftRight, Save, RefreshCw, AlertCircle, FileText, Calendar, RotateCcw } from 'lucide-react';
@@ -12,8 +13,8 @@ const Mutasi = () => {
   const [outlets, setOutlets] = useState([]);
   const [chosenOutlet, setChosenOutlet] = useState('');
   const selectedOutlet = isBranchLocked ? lockedOutletId : chosenOutlet;
-  const [tanggal, setTanggal] = useState(new Date().toISOString().split('T')[0]);
-  const [shift, setShift] = useState('PAGI');
+  const [tanggal, setTanggal] = useState(() => operationalShift().tanggal);
+  const [shift, setShift] = useState(() => operationalShift().shift);
   const [searchQuery, setSearchQuery] = useState('');
   const [onlyMoving, setOnlyMoving] = useState(false);
   

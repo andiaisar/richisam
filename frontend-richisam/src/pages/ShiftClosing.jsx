@@ -1,3 +1,4 @@
+import { operationalShift } from '../utils/calendar';
 import { useState, useEffect } from 'react';
 import axiosClient from '../api/axiosClient';
 import useAuthStore from '../store/useAuthStore';
@@ -41,8 +42,8 @@ const ShiftClosing = () => {
     }
     return '';
   });
-  const [selectedDate, setSelectedDate] = useState(() => new Date().toISOString().split('T')[0]);
-  const [selectedShift, setSelectedShift] = useState('PAGI');
+  const [selectedDate, setSelectedDate] = useState(() => operationalShift().tanggal);
+  const [selectedShift, setSelectedShift] = useState(() => operationalShift().shift);
   
   const [loading, setLoading] = useState(true);
   const [shiftData, setShiftData] = useState(null);

@@ -36,7 +36,7 @@ class ReportService {
     return res.rows;
   }
 
-  static async getDefectsReport(start_date, end_date) {
+  static async getDefectsReport(start_date, end_date, outletId = null) {
     const query = `
       SELECT 
         o.nama AS outlet_name,
@@ -47,26 +47,25 @@ class ReportService {
       JOIN outlets o ON d.outlet_id = o.id
       WHERE d.status = 'DISETUJUI' 
         AND d.created_at::DATE >= $1 AND d.created_at::DATE <= $2
+        AND ($3::int IS NULL OR d.outlet_id = $3)
       GROUP BY o.id, o.nama, p.id, p.nama
       ORDER BY o.nama ASC, p.nama ASC;
     `;
-    const res = await pool.query(query, [start_date, end_date]);
+    const res = await pool.query(query, [start_date, end_date, outletId]);
     return res.rows;
   }
 
-  static async getDashboardStats(outlet_id, bulan = null, tahun = null) {
+  static async getDashboardStats(outlet_id, bulan = null, tahun = null, restrictBranches = false) {
     const hasExplicitPeriod =
       bulan !== null && bulan !== undefined && bulan !== '' &&
       tahun !== null && tahun !== undefined && tahun !== '';
     const parsedBulan = hasExplicitPeriod ? parseInt(bulan, 10) : null;
     const parsedTahun = hasExplicitPeriod ? parseInt(tahun, 10) : null;
 
-    const targetMonthExpr = parsedBulan
-      ? `${parsedBulan}`
-      : `EXTRACT(MONTH FROM COALESCE((SELECT MAX(tanggal) FROM stock_mutations), CURRENT_DATE))`;
-    const targetYearExpr = parsedTahun
-      ? `${parsedTahun}`
-      : `EXTRACT(YEAR FROM COALESCE((SELECT MAX(tanggal) FROM stock_mutations), CURRENT_DATE))`;
+    const scope = outlet_id ? `WHERE outlet_id = ${parseInt(outlet_id, 10)}` : '';
+    const latest = `COALESCE((SELECT MAX(tanggal) FROM stock_mutations ${scope}), CURRENT_DATE)`;
+    const targetMonthExpr = parsedBulan || `EXTRACT(MONTH FROM ${latest})`;
+    const targetYearExpr = parsedTahun || `EXTRACT(YEAR FROM ${latest})`;
 
     let cabangCond = outlet_id ? `AND id = ${parseInt(outlet_id)}` : '';
     const cabangRes = await pool.query(`SELECT COUNT(*) FROM outlets WHERE tipe = 'CABANG' AND is_active = true ${cabangCond}`);
@@ -77,6 +76,7 @@ class ReportService {
       SELECT COUNT(*) FROM stocks s
       JOIN par_stocks ps ON s.product_id = ps.product_id AND s.outlet_id = ps.outlet_id
       JOIN products p ON s.product_id = p.id
+      JOIN outlets o ON o.id = s.outlet_id AND o.is_active
       WHERE ps.min_qty > 0 AND s.qty_current <= ps.min_qty AND p.is_active = true ${parCond}
     `);
 
@@ -108,6 +108,7 @@ class ReportService {
         COALESCE(SUM(s.qty_current), 0) as total_unit_stok
       FROM stocks s
       JOIN products p ON s.product_id = p.id
+      JOIN outlets o ON o.id = s.outlet_id AND o.is_active
       WHERE p.is_active = true ${stockValCond}
     `);
     const stockValRow = stockValRes.rows[0] || {};
@@ -119,7 +120,9 @@ class ReportService {
         COALESCE(SUM(m.keluar), 0) as total_keluar_bulan_ini,
         COALESCE(SUM(m.keluar * COALESCE(m.harga_snapshot, p.harga, 0)), 0) as nilai_pemakaian_bulan_ini,
         (${targetMonthExpr})::int as active_month,
-        (${targetYearExpr})::int as active_year
+        (${targetYearExpr})::int as active_year,
+        TO_CHAR(${latest}, 'YYYY-MM') AS latest_period,
+        ARRAY(SELECT DISTINCT TO_CHAR(tanggal, 'YYYY-MM') FROM stock_mutations ${scope} ORDER BY 1 DESC) AS periods
       FROM stock_mutations m
       JOIN products p ON m.product_id = p.id
       WHERE EXTRACT(MONTH FROM m.tanggal) = ${targetMonthExpr}
@@ -164,7 +167,7 @@ class ReportService {
           COUNT(*) FILTER (WHERE status = 'DRAFT') as total_draft_aktif,
           (
             SELECT COUNT(*) FROM shift_closings sc
-            WHERE sc.shift_date = COALESCE((SELECT MAX(shift_date) FROM shift_closings WHERE status = 'CLOSED'), CURRENT_DATE)
+            WHERE sc.shift_date = CURRENT_DATE
               AND sc.status = 'CLOSED'
               ${shiftCond}
           ) as shift_closed_hari_ini
@@ -223,8 +226,9 @@ class ReportService {
         ), 0) as defect_bulan_ini
       FROM outlets o
       WHERE o.is_active = true
+        ${restrictBranches ? 'AND o.id = $1' : ''}
       ORDER BY o.tipe DESC, o.id ASC
-    `);
+    `, restrictBranches ? [outlet_id] : []);
     const branchPerfRows = (branchPerfRes?.rows || []).map(r => ({
       id: r.id,
       nama: r.nama,
@@ -247,6 +251,8 @@ class ReportService {
       total_masuk_bulan_ini: parseInt(mutMonthRow.total_masuk_bulan_ini || 0),
       total_keluar_bulan_ini: parseInt(mutMonthRow.total_keluar_bulan_ini || 0),
       nilai_pemakaian_bulan_ini: parseFloat(mutMonthRow.nilai_pemakaian_bulan_ini || 0),
+      latest_period: mutMonthRow.latest_period,
+      periods: mutMonthRow.periods || [],
       active_period: {
         bulan: parseInt(mutMonthRow.active_month || parsedBulan || (new Date().getMonth() + 1)),
         tahun: parseInt(mutMonthRow.active_year || parsedTahun || new Date().getFullYear())
@@ -293,59 +299,45 @@ class ReportService {
     const lastDay = new Date(tahun, bulan, 0).getDate();
     const endDate = `${tahun}-${bulan.toString().padStart(2, '0')}-${lastDay}`;
 
-    const outletFilter = outlet_id ? `AND m.outlet_id = $3` : '';
-    const params = outlet_id ? [startDate, endDate, parseInt(outlet_id)] : [startDate, endDate];
+    const params = [startDate, endDate, outlet_id ? Number(outlet_id) : null];
 
-    // 1. Rekap Per Barang (Bulanan)
+    // Hitung saldo setiap pasangan produk/lokasi dahulu, baru jumlahkan seluruh lokasi.
+    // Lokasi tanpa transaksi bulan ini membawa saldo akhir periode sebelumnya.
     const itemsQuery = `
-      SELECT 
-        p.id,
-        p.kode,
-        p.nama,
-        p.kategori,
-        p.satuan,
-        COALESCE(p.harga, 0) as harga_master,
-        COALESCE((
-          SELECT m_awal.saw
-          FROM stock_mutations m_awal
-          WHERE m_awal.product_id = p.id
-            AND m_awal.tanggal >= $1 AND m_awal.tanggal <= $2
-            ${outlet_id ? 'AND m_awal.outlet_id = $3' : ''}
-          ORDER BY m_awal.tanggal ASC, 
-                   (CASE m_awal.shift WHEN 'PAGI' THEN 1 WHEN 'SORE' THEN 2 WHEN 'MIDNIGHT' THEN 3 ELSE 4 END) ASC,
-                   m_awal.id ASC
+      WITH per_outlet AS (
+        SELECT p.id, o.id AS outlet_id,
+          COALESCE(m.saw, prev.sak, ob.qty, s.qty_current, 0) AS saw,
+          COALESCE(m.sak, prev.sak, ob.qty, s.qty_current, 0) AS sak,
+          m.masuk, m.keluar, m.nilai
+        FROM products p
+        CROSS JOIN outlets o
+        LEFT JOIN stocks s ON s.product_id = p.id AND s.outlet_id = o.id
+        LEFT JOIN opening_balances ob ON ob.product_id = p.id AND ob.outlet_id = o.id AND ob.tanggal <= $2
+        LEFT JOIN LATERAL (
+          SELECT
+            (array_agg(x.saw ORDER BY x.tanggal, x.urutan_shift, x.id))[1] AS saw,
+            (array_agg(x.sak ORDER BY x.tanggal DESC, x.urutan_shift DESC, x.id DESC))[1] AS sak,
+            SUM(x.masuk) AS masuk, SUM(x.keluar) AS keluar,
+            SUM(x.keluar * COALESCE(x.harga_snapshot, p.harga, 0)) AS nilai
+          FROM (
+            SELECT sm.*, CASE sm.shift WHEN 'PAGI' THEN 1 WHEN 'SORE' THEN 2 ELSE 3 END AS urutan_shift
+            FROM stock_mutations sm
+            WHERE sm.product_id = p.id AND sm.outlet_id = o.id AND sm.tanggal BETWEEN $1 AND $2
+          ) x
+        ) m ON true
+        LEFT JOIN LATERAL (
+          SELECT sm.sak FROM stock_mutations sm
+          WHERE sm.product_id = p.id AND sm.outlet_id = o.id AND sm.tanggal < $1 AND m.saw IS NULL
+          ORDER BY sm.tanggal DESC, CASE sm.shift WHEN 'MIDNIGHT' THEN 3 WHEN 'SORE' THEN 2 ELSE 1 END DESC, sm.id DESC
           LIMIT 1
-        ), COALESCE((
-          SELECT SUM(s.qty_current)
-          FROM stocks s
-          WHERE s.product_id = p.id
-            ${outlet_id ? 'AND s.outlet_id = $3' : ''}
-        ), 0)) as saw_awal_bulan,
-        COALESCE(SUM(m.masuk), 0) as total_masuk,
-        COALESCE(SUM(m.keluar), 0) as total_keluar,
-        COALESCE((
-          SELECT m_akhir.sak
-          FROM stock_mutations m_akhir
-          WHERE m_akhir.product_id = p.id
-            AND m_akhir.tanggal >= $1 AND m_akhir.tanggal <= $2
-            ${outlet_id ? 'AND m_akhir.outlet_id = $3' : ''}
-          ORDER BY m_akhir.tanggal DESC, 
-                   (CASE m_akhir.shift WHEN 'MIDNIGHT' THEN 3 WHEN 'SORE' THEN 2 WHEN 'PAGI' THEN 1 ELSE 0 END) DESC,
-                   m_akhir.id DESC
-          LIMIT 1
-        ), COALESCE((
-          SELECT SUM(s.qty_current)
-          FROM stocks s
-          WHERE s.product_id = p.id
-            ${outlet_id ? 'AND s.outlet_id = $3' : ''}
-        ), 0)) as sak_akhir_bulan
-      FROM products p
-      LEFT JOIN stock_mutations m
-        ON p.id = m.product_id
-        AND m.tanggal >= $1 AND m.tanggal <= $2
-        ${outletFilter}
-      WHERE p.is_active = true
-      GROUP BY p.id, p.kode, p.nama, p.kategori, p.satuan, p.harga, p.urutan
+        ) prev ON true
+        WHERE p.is_active AND (($3::int IS NULL AND o.is_active) OR o.id = $3)
+      )
+      SELECT p.id, p.kode, p.nama, p.kategori, p.satuan, p.harga AS harga_master,
+             SUM(b.saw) AS saw_awal_bulan, SUM(b.sak) AS sak_akhir_bulan,
+             SUM(b.masuk) AS total_masuk, SUM(b.keluar) AS total_keluar, COALESCE(SUM(b.nilai),0) AS nilai_pemakaian
+      FROM products p JOIN per_outlet b ON b.id = p.id
+      GROUP BY p.id
       ORDER BY p.urutan ASC, p.nama ASC
     `;
     const itemsRes = await pool.query(itemsQuery, params);
@@ -357,7 +349,7 @@ class ReportService {
       const sawAwal = parseInt(row.saw_awal_bulan || 0);
       const sakAkhir = parseInt(row.sak_akhir_bulan || 0);
       const nilaiPersediaan = sakAkhir * harga;
-      const nilaiPemakaian = totalKeluar * harga;
+      const nilaiPemakaian = Number(row.nilai_pemakaian ?? totalKeluar * harga);
       const rataRataHarian = Number((totalKeluar / lastDay).toFixed(2));
 
       return {
@@ -401,8 +393,7 @@ class ReportService {
       FROM outlets o
       LEFT JOIN stock_mutations m ON o.id = m.outlet_id AND m.tanggal >= $1 AND m.tanggal <= $2
       LEFT JOIN products p ON m.product_id = p.id
-      WHERE o.is_active = true
-        ${outlet_id ? 'AND o.id = $3' : ''}
+      WHERE ($3::int IS NULL AND o.is_active) OR o.id = $3
       GROUP BY o.id, o.nama, o.tipe
       ORDER BY o.tipe DESC, o.id ASC
     `, params);
@@ -520,6 +511,8 @@ class ReportService {
     const mutMap = {};
     const firstSawMap = {};
     const lastSakMap = {};
+    const usageValue = {};
+    const productPrices = new Map(products.rows.map(p => [p.id, Number(p.harga || 0)]));
     mutations.rows.forEach(m => {
       const day = m.tanggal instanceof Date
         ? (m.tanggal.getHours() === 0 ? m.tanggal.getDate() : m.tanggal.getUTCDate())
@@ -532,6 +525,8 @@ class ReportService {
         firstSawMap[m.product_id] = parseFloat(m.saw || 0);
       }
       lastSakMap[m.product_id] = parseFloat(m.sak || 0);
+      const price = Number(m.harga_snapshot ?? productPrices.get(m.product_id) ?? 0);
+      usageValue[m.product_id] = (usageValue[m.product_id] || 0) + Number(m.keluar) * price;
     });
 
     // Track running SAK across days so we can also populate precomputed formula results
@@ -606,54 +601,36 @@ class ReportService {
 
         const pm = mutMap[day] && mutMap[day][p.id] ? mutMap[day][p.id] : {};
         
-        // MIDNIGHT
-        const sawMid = pm.MIDNIGHT ? parseFloat(pm.MIDNIGHT.saw) : runningSakByProduct[p.id];
-        const mMid = pm.MIDNIGHT ? parseFloat(pm.MIDNIGHT.masuk) : 0;
-        const sakMid = pm.MIDNIGHT ? parseFloat(pm.MIDNIGHT.sak) : (sawMid + mMid);
-        const kMid = sawMid + mMid - sakMid;
-
-        if (day === 1) {
-          row.getCell(4).value = sawMid;
-        } else {
-          row.getCell(4).value = { formula: `'TANGGAL ${day-1}'!P${rowNum}`, result: sawMid };
+        // Kolom mengikuti templat mitra, saldo mengikuti urutan shift operasional.
+        let totalKeluarHari = 0;
+        let balance = runningSakByProduct[p.id];
+        let previous = day > 1 ? `'TANGGAL ${day - 1}'!F${rowNum}` : null;
+        for (const [shift, col] of [['PAGI', 9], ['SORE', 14], ['MIDNIGHT', 4]]) {
+          const record = pm[shift];
+          const saw = Number(record?.saw ?? balance);
+          const masuk = Number(record?.masuk ?? 0);
+          const sak = Number(record?.sak ?? (saw + masuk));
+          const keluar = saw + masuk - sak;
+          const harga = Number(record?.harga_snapshot ?? hargaSatuan);
+          const [awal, masukCell, akhir, keluarCell, nilai] = [0, 1, 2, 3, 4].map(i => row.getCell(col + i));
+          // Pertahankan SAW yang disesuaikan secara eksplisit, misalnya setelah opname.
+          awal.value = previous && saw === balance ? { formula: previous, result: saw } : saw;
+          masukCell.value = masuk;
+          const tersedia = `${awal.address}+${masukCell.address}`;
+          akhir.value = record ? sak : { formula: tersedia, result: sak };
+          keluarCell.value = { formula: `${tersedia}-${akhir.address}`, result: keluar };
+          const priceRef = harga === hargaSatuan ? `C${rowNum}` : harga;
+          nilai.value = { formula: `${keluarCell.address}*${priceRef}`, result: keluar * harga };
+          totalKeluarHari += keluar;
+          balance = sak;
+          previous = akhir.address;
         }
-        row.getCell(5).value = mMid;
-        row.getCell(6).value = pm.MIDNIGHT ? sakMid : { formula: `D${rowNum}+E${rowNum}`, result: sakMid };
-        row.getCell(7).value = { formula: `D${rowNum}+E${rowNum}-F${rowNum}`, result: kMid };
-        row.getCell(8).value = { formula: `G${rowNum}*C${rowNum}`, result: kMid * hargaSatuan };
 
-        // PAGI
-        const sawPagi = sakMid;
-        const mPagi = pm.PAGI ? parseFloat(pm.PAGI.masuk) : 0;
-        const sakPagi = pm.PAGI ? parseFloat(pm.PAGI.sak) : (sawPagi + mPagi);
-        const kPagi = sawPagi + mPagi - sakPagi;
-
-        row.getCell(9).value = { formula: `F${rowNum}`, result: sawPagi };
-        row.getCell(10).value = mPagi;
-        row.getCell(11).value = pm.PAGI ? sakPagi : { formula: `I${rowNum}+J${rowNum}`, result: sakPagi };
-        row.getCell(12).value = { formula: `I${rowNum}+J${rowNum}-K${rowNum}`, result: kPagi };
-        row.getCell(13).value = { formula: `L${rowNum}*C${rowNum}`, result: kPagi * hargaSatuan };
-
-        // SORE
-        const sawSore = sakPagi;
-        const mSore = pm.SORE ? parseFloat(pm.SORE.masuk) : 0;
-        const sakSore = pm.SORE ? parseFloat(pm.SORE.sak) : (sawSore + mSore);
-        const kSore = sawSore + mSore - sakSore;
-
-        row.getCell(14).value = { formula: `K${rowNum}`, result: sawSore };
-        row.getCell(15).value = mSore;
-        row.getCell(16).value = pm.SORE ? sakSore : { formula: `N${rowNum}+O${rowNum}`, result: sakSore };
-        row.getCell(17).value = { formula: `N${rowNum}+O${rowNum}-P${rowNum}`, result: kSore };
-        row.getCell(18).value = { formula: `Q${rowNum}*C${rowNum}`, result: kSore * hargaSatuan };
-
-        // TOTALS
-        const totalKeluarHari = kMid + kPagi + kSore;
-        runningSakByProduct[p.id] = sakSore;
-
+        runningSakByProduct[p.id] = balance;
         row.getCell(19).value = { formula: `G${rowNum}+L${rowNum}+Q${rowNum}`, result: totalKeluarHari };
-        row.getCell(20).value = { formula: `P${rowNum}`, result: sakSore }; // Gudang = SAK SORE
+        row.getCell(20).value = { formula: `F${rowNum}`, result: balance };
         row.getCell(21).value = 0; // Outlet
-        row.getCell(22).value = { formula: `T${rowNum}+U${rowNum}`, result: sakSore };
+        row.getCell(22).value = { formula: `T${rowNum}+U${rowNum}`, result: balance };
 
         for (let c = 1; c <= 22; c++) {
           row.getCell(c).border = borderAll;
@@ -724,7 +701,7 @@ class ReportService {
       }
 
       const nilaiPersediaan = lastSak * masterPrice;
-      const nilaiPemakaian = sumK * masterPrice;
+      const nilaiPemakaian = usageValue[p.id] ?? sumK * masterPrice;
       grandTotalMasuk += sumM;
       grandTotalKeluar += sumK;
       grandTotalNilaiPersediaan += nilaiPersediaan;
@@ -779,7 +756,7 @@ class ReportService {
     wsOpname.mergeCells('A1:H1');
     if (opnames.rows.length > 0) {
       const opnRow = opnames.rows[0];
-      const tglStr = opnRow.tanggal instanceof Date ? opnRow.tanggal.toISOString().split('T')[0] : String(opnRow.tanggal).split('T')[0];
+      const tglStr = opnRow.tanggal instanceof Date ? opnRow.tanggal.toLocaleDateString('sv-SE') : opnRow.tanggal;
       const statusLabel = opnRow.status === 'FINAL' ? 'FINAL' : 'DRAFT';
       wsOpname.getCell('A1').value = `STOK OPNAME ${outletName} - TANGGAL ${tglStr} (${opnRow.kode} - ${statusLabel})`;
     } else {

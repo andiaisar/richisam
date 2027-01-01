@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import axiosClient from '../api/axiosClient';
 import useAuthStore from '../store/useAuthStore';
 import { 
@@ -7,7 +7,7 @@ import {
 } from 'recharts';
 import { 
   LineChart as LineChartIcon, PieChart as PieChartIcon, 
-  BarChart3, ArrowUpDown, RefreshCw, Filter, Store, Calendar
+  BarChart3, ArrowUpDown, RefreshCw, Store, Calendar
 } from 'lucide-react';
 
 // Custom Tooltip Elegan (Luxury Dark Theme)
@@ -46,68 +46,44 @@ const VisualChartsSection = ({
 
   const [data, setData] = useState(null);
   const [outlets, setOutlets] = useState([]);
-  const [selectedOutlet, setSelectedOutlet] = useState(
-    initialOutletId !== null && initialOutletId !== undefined
-      ? String(initialOutletId)
-      : (isBranchLocked ? lockedOutletId : '')
-  );
-  const [categoryMode, setCategoryMode] = useState('STOK'); // 'STOK' | 'NILAI' | 'ITEM'
+  const selectedOutlet = isBranchLocked ? lockedOutletId : String(initialOutletId ?? '');
+  const [categoryMode, setCategoryMode] = useState('STOK');
+  const [refresh, setRefresh] = useState(0);
   const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
 
   useEffect(() => {
-    fetchOutlets();
-  }, []);
+    if (isBranchLocked) return;
+    axiosClient.get('/outlets').then(res => {
+      const list = res?.data?.data || res?.data || [];
+      setOutlets(list.filter(o => o.is_active !== false));
+    }).catch(error => console.error('Gagal memuat cabang', error));
+  }, [isBranchLocked]);
 
   useEffect(() => {
-    if (isBranchLocked && lockedOutletId) {
-      setSelectedOutlet(lockedOutletId);
-    } else if (initialOutletId !== null && initialOutletId !== undefined) {
-      setSelectedOutlet(String(initialOutletId));
+    const controller = new AbortController();
+    const params = {};
+    if (selectedOutlet) params.outlet_id = selectedOutlet;
+    if (selectedPeriod) {
+      const [year, month] = selectedPeriod.split('-');
+      params.bulan = Number(month);
+      params.tahun = Number(year);
     }
-  }, [initialOutletId, isBranchLocked, lockedOutletId]);
-
-  useEffect(() => {
-    fetchChartData();
-  }, [selectedOutlet, selectedPeriod]);
-
-  const fetchOutlets = async () => {
-    try {
-      const res = await axiosClient.get('/outlets');
-      setOutlets(res?.data?.data || res?.data || []);
-    } catch (e) {
-      console.error('Error fetching outlets:', e);
-    }
-  };
-
-  const fetchChartData = async () => {
-    try {
+    async function loadChart() {
       setLoading(true);
-      let url = '/analytics/visual-charts';
-      const targetOutlet = isBranchLocked ? lockedOutletId : selectedOutlet;
-      const params = [];
-      if (targetOutlet) params.push(`outlet_id=${targetOutlet}`);
-      if (selectedPeriod) {
-        const [y, m] = selectedPeriod.split('-');
-        if (m && y) {
-          params.push(`bulan=${parseInt(m, 10)}&tahun=${parseInt(y, 10)}`);
-        }
+      setFailed(false);
+      try {
+        const res = await axiosClient.get('/analytics/visual-charts', { params, signal: controller.signal });
+        if (!controller.signal.aborted) setData(res?.data?.data || res?.data || null);
+      } catch {
+        if (!controller.signal.aborted) setFailed(true);
+      } finally {
+        if (!controller.signal.aborted) setLoading(false);
       }
-      if (params.length > 0) url += `?${params.join('&')}`;
-      const res = await axiosClient.get(url);
-      setData(res?.data?.data || res?.data || null);
-    } catch (e) {
-      console.error('Error fetching visual chart data:', e);
-    } finally {
-      setLoading(false);
     }
-  };
-
-  const handleOutletSelectChange = (val) => {
-    setSelectedOutlet(val);
-    if (onOutletChange) {
-      onOutletChange(val);
-    }
-  };
+    loadChart();
+    return () => controller.abort();
+  }, [selectedOutlet, selectedPeriod, refresh]);
 
   const dailyTrends = data?.daily_usage_trend || [];
   const topProducts = data?.top_products || [];
@@ -164,7 +140,7 @@ const VisualChartsSection = ({
               <Store size={14} className="text-stone-400" />
               <select
                 value={selectedOutlet}
-                onChange={(e) => handleOutletSelectChange(e.target.value)}
+                onChange={(e) => onOutletChange?.(e.target.value)}
                 className="bg-transparent text-xs font-semibold text-white focus:outline-none cursor-pointer"
               >
                 <option value="" className="bg-[#140F0D]">Seluruh Cabang (Konsolidasi)</option>
@@ -176,7 +152,7 @@ const VisualChartsSection = ({
           )}
 
           <button
-            onClick={fetchChartData}
+            onClick={() => setRefresh(current => current + 1)}
             className="p-2.5 bg-[#130E0C] border border-[#2D241E] hover:border-stone-500 rounded-xl text-stone-300 hover:text-white transition-all cursor-pointer"
             title="Refresh Grafik"
           >
@@ -185,7 +161,9 @@ const VisualChartsSection = ({
         </div>
       </div>
 
-      {loading ? (
+      {failed ? (
+        <p role="alert" className="p-5 text-center text-sm text-muted">Grafik gagal dimuat. Klik tombol refresh grafik untuk mencoba lagi.</p>
+      ) : loading ? (
         <div className="py-24 text-center rounded-3xl bg-[#1A1412] border border-[#2D241E]">
           <RefreshCw className="w-8 h-8 animate-spin mx-auto text-[#F9610D] mb-3" />
           <p className="text-xs text-stone-400 font-semibold">Menyiapkan visualisasi data analitik...</p>

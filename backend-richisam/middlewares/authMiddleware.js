@@ -24,6 +24,9 @@ const authenticate = async (req, res, next) => {
     if (!current || current.is_active === false) {
       return res.status(401).json({ success: false, message: 'Akun Anda sudah dinonaktifkan atau dihapus. Silakan hubungi admin.' });
     }
+    if (current.role === 'STAF_CABANG' && !current.outlet_id) {
+      return res.status(403).json({ success: false, message: 'Penempatan cabang belum diatur. Hubungi Admin Pusat.' });
+    }
     req.user = { ...decoded, role: current.role, outlet_id: current.outlet_id }; // { id, role, outlet_id, ... }
     return next();
   } catch (err) {

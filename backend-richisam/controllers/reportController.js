@@ -26,7 +26,7 @@ exports.getDefectsReport = async (req, res) => {
     const { start_date, end_date } = req.query;
     if (!start_date || !end_date) return res.status(400).json({ success: false, message: 'start_date dan end_date diperlukan' });
 
-    const data = await ReportService.getDefectsReport(start_date, end_date);
+    const data = await ReportService.getDefectsReport(start_date, end_date, req.query.outlet_id || null);
     res.json({ success: true, message: 'Laporan Defect', data });
   } catch (e) {
     res.status(500).json({ success: false, message: e.message });
@@ -37,7 +37,9 @@ exports.getDashboardStats = async (req, res) => {
   try {
     const outlet_id = req.user.role === 'STAF_CABANG' ? req.user.outlet_id : (req.query.outlet_id ? parseInt(req.query.outlet_id) : null);
     const { bulan, tahun } = req.query || {};
-    const data = await ReportService.getDashboardStats(outlet_id, bulan, tahun);
+    const periodError = invalidPeriod(bulan, tahun);
+    if (periodError) return res.status(400).json({ success: false, message: periodError });
+    const data = await ReportService.getDashboardStats(outlet_id, bulan, tahun, req.user.role === 'STAF_CABANG');
     res.json({ success: true, message: 'Dashboard Stats', data });
   } catch (e) {
     res.status(500).json({ success: false, message: e.message });

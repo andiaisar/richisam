@@ -53,7 +53,7 @@ const Dashboard = () => {
 
   useEffect(() => {
     axiosClient
-      .get('/outlets?limit=1000')
+      .get('/outlets')
       .then((res) => {
         const list = res?.data?.data || res?.data || [];
         const arr = Array.isArray(list) ? list : [];
@@ -169,7 +169,8 @@ const Dashboard = () => {
       ? `Dashboard Central Kitchen — ${user?.nama || 'Staf CK'}`
       : `Dashboard ${resolvedUserOutletName} — ${user?.nama || 'Staf Cabang'}`;
 
-  const selectedOutletObj = outlets.find((o) => String(o.id) === String(selectedOutletId));
+  const selectedOutletObj = outlets.find(o => String(o.id) === selectedOutletId)
+    || branchPerformance.find(o => String(o.id) === selectedOutletId);
 
   const latest = stats.latest_period || calendarDate().slice(0, 7);
   const chartPeriod = selectedPeriod || latest;
@@ -177,7 +178,13 @@ const Dashboard = () => {
   const reportLink = `/laporan?${reportQuery(chartPeriod, selectedOutletId)}`;
   const isDistribution = isCKAccount || selectedOutletObj?.tipe === 'PUSAT';
   const totalProduk = stats?.total_produk || 0;
-  const totalCabang = stats?.total_cabang || 0;
+  const activeUnits = branchPerformance.length ? branchPerformance : outlets;
+  const branchCount = activeUnits.filter(o => o.tipe === 'CABANG').length;
+  const kitchenCount = activeUnits.filter(o => o.tipe === 'PUSAT').length;
+  const coverage = [branchCount && `${branchCount} cabang`, kitchenCount && `${kitchenCount} CK`]
+    .filter(Boolean).join(' dan ') || 'semua unit aktif';
+  const stockLocation = !isExecutive ? resolvedUserOutletName
+    : selectedOutletId ? selectedOutletObj?.nama || 'unit terpilih' : coverage;
   const stokMenipis = stats?.total_stok_menipis || 0;
   const defectBulanIni = stats?.total_defect_bulan_ini || 0;
   const totalNilaiPersediaan = stats?.total_nilai_persediaan || 0;
@@ -289,7 +296,7 @@ const Dashboard = () => {
               <span className="text-xs font-normal text-stone-500">Peringatan</span>
             </p>
             <p className="text-[11px] text-stone-500 mt-0.5">
-              {selectedOutletObj?.nama || (!isExecutive ? resolvedUserOutletName : `${totalCabang} cabang dan Central Kitchen`)}
+              Di {stockLocation}
             </p>
           </div>
 
@@ -522,7 +529,7 @@ const Dashboard = () => {
                 Pantauan Perkembangan & Kesehatan Stok Seluruh Cabang
               </h2>
               <p className="text-xs text-stone-400 mt-0.5">
-                Klik salah satu baris cabang di bawah untuk memfilter seluruh indikator dan grafik Dashboard ke cabang tersebut.
+                Pilih nama unit untuk melihat indikator dan grafiknya. Pilih lagi untuk kembali ke semua unit.
               </p>
             </div>
             <div className="flex items-center gap-3 self-start sm:self-auto">
@@ -561,12 +568,11 @@ const Dashboard = () => {
               <tbody className="divide-y divide-[#241C18]">
                 {branchPerformance.map((bp) => {
                   const isSelectedRow = String(bp.id) === String(selectedOutletId);
+                  const toggleUnit = () => setSelectedOutletId(isSelectedRow ? '' : String(bp.id));
                   return (
                     <tr
                       key={bp.id}
-                      onClick={() =>
-                        setSelectedOutletId(isSelectedRow ? '' : String(bp.id))
-                      }
+                      onClick={toggleUnit}
                       title="Klik untuk memfilter Dashboard ke unit ini"
                       className={`cursor-pointer transition-colors ${
                         isSelectedRow
@@ -576,7 +582,17 @@ const Dashboard = () => {
                     >
                       <td className="py-3.5 px-3">
                         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                          <span className="font-bold text-white">{bp.nama}</span>
+                          <button
+                            type="button"
+                            aria-pressed={isSelectedRow}
+                            onClick={event => {
+                              event.stopPropagation();
+                              toggleUnit();
+                            }}
+                            className="cursor-pointer rounded-md text-left font-bold text-ink hover:underline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-richisam-orange"
+                          >
+                            {bp.nama}
+                          </button>
                           {isSelectedRow && (
                             <span className="inline-flex shrink-0 whitespace-nowrap px-2.5 py-1 rounded-full bg-[#b43b08] text-[#fff] text-[10px] font-extrabold uppercase tracking-wider leading-tight">
                               Sedang Dipantau

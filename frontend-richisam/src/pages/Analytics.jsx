@@ -56,7 +56,7 @@ const Analytics = () => {
     if (!isBranchLocked) {
       const fetchOutlets = async () => {
         try {
-          const res = await axiosClient.get('/outlets?limit=1000');
+          const res = await axiosClient.get('/outlets');
           const list = (res?.data?.data || res?.data || []).filter(o => o.is_active !== false);
           setOutlets(list);
         } catch { toast.error('Gagal memuat cabang'); }
@@ -410,7 +410,6 @@ const Analytics = () => {
           initialOutletId={selectedOutlet}
           onOutletChange={setSelectedOutlet}
           title="Visual Analytics Lanjutan"
-          subtitle="Analisis grafik tren pemakaian harian, perputaran stok, dan arus logistik cabang"
         />
       )}
     </div>

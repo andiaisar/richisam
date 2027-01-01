@@ -1,8 +1,7 @@
 const pool = require('../config/db');
 
 class OutletService {
-  static async getOutlets(page = 1, limit = 10, search, tipe) {
-    const offset = (page - 1) * limit;
+  static async getOutlets(page, limit, search, tipe) {
     let query = 'SELECT * FROM outlets WHERE 1=1';
     const params = [];
     let paramIndex = 1;
@@ -18,10 +17,18 @@ class OutletService {
       paramIndex++;
     }
 
+    // Pilihan unit memerlukan seluruh daftar. Pertahankan paginasi untuk permintaan per halaman.
+    if (page == null && limit == null) {
+      const { rows } = await pool.query(query + ' ORDER BY created_at ASC, id ASC', params);
+      return { data: rows, meta: { total: rows.length, page: 1, limit: rows.length } };
+    }
+    page ??= 1;
+    limit ??= 10;
+    const offset = (page - 1) * limit;
     const countRes = await pool.query(`SELECT COUNT(*) FROM (${query}) AS t`, params);
     const total = parseInt(countRes.rows[0].count);
 
-    query += ` ORDER BY created_at ASC LIMIT $${paramIndex} OFFSET $${paramIndex + 1}`;
+    query += ` ORDER BY created_at ASC, id ASC LIMIT $${paramIndex} OFFSET $${paramIndex + 1}`;
     params.push(limit, offset);
 
     const result = await pool.query(query, params);

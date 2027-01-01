@@ -7,6 +7,14 @@ const demand = scoped => scoped
   ? "(CASE WHEN m.tipe = 'PUSAT' THEN m.distribusi ELSE m.pemakaian END)"
   : 'm.pemakaian';
 
+// Konversi fisik hanya untuk satuan metrik sejenis. Konversi kemasan bisa berbeda per produk.
+const unitKey = `CASE LOWER(TRIM(p.satuan))
+  WHEN 'g' THEN 'kg' WHEN 'gr' THEN 'kg' WHEN 'gram' THEN 'kg'
+  WHEN 'ml' THEN 'liter' WHEN 'l' THEN 'liter'
+  ELSE LOWER(TRIM(p.satuan)) END`;
+const quantity = expression => `(CASE WHEN LOWER(TRIM(p.satuan)) IN ('g', 'gram', 'gr', 'ml')
+  THEN (${expression})::numeric / 1000 ELSE (${expression}) END)`;
+
 class AnalyticsService {
   // Hanya bulan yang memiliki mutasi. Nilai nol tetap berbeda dari bulan tanpa catatan.
   static async getMonthlyComparison(outletId = null) {
@@ -154,7 +162,7 @@ class AnalyticsService {
   /**
    * Mengambil Data Grafik Visual Analytics (Line, Bar, Donut, Stacked)
    */
-  static async getVisualCharts(outlet_id = null, bulan = null, tahun = null) {
+  static async getVisualCharts(outlet_id = null, bulan = null, tahun = null, unit = null) {
     const parsedOutletId = outlet_id ? parseInt(outlet_id, 10) : null;
     const hasOutlet = Number.isInteger(parsedOutletId) && parsedOutletId > 0;
     const hasExplicitPeriod =
@@ -166,20 +174,26 @@ class AnalyticsService {
     const outletCondition = `${hasOutlet ? `AND m.outlet_id = ${parsedOutletId}` : "AND m.unit_aktif AND m.tipe = 'CABANG'"} ${periodCondition}`;
     const outletStockCondition = hasOutlet ? `AND s.outlet_id = ${parsedOutletId}` : '';
 
-    // 1. Top 5 Fast Moving Products (Konsumsi Tertinggi)
+    const measure = expression => unit ? quantity(expression)
+      : `(${expression} * COALESCE(m.harga_snapshot, p.harga, 0))`;
+    const unitFilter = unit ? `AND ${unitKey} = $1` : '';
+    const params = unit ? [unit] : [];
+
+    // Urutkan berdasarkan rupiah saat satuan beragam atau kuantitas dalam satu satuan.
+
     const fastMovingQuery = `
-      SELECT p.id, p.nama, p.satuan, p.harga,
-             SUM(${demand(hasOutlet)}) as total_keluar,
+      SELECT p.id, p.nama, ${unitKey} AS satuan,
+             SUM(${quantity(demand(hasOutlet))}) as total_keluar,
              (SUM(${demand(hasOutlet)} * COALESCE(m.harga_snapshot, p.harga, 0))) as total_nilai
       FROM ${classifiedMovements} m
       JOIN products p ON m.product_id = p.id
-      WHERE 1=1 ${outletCondition}
+      WHERE 1=1 ${outletCondition} ${unitFilter}
       GROUP BY p.id, p.nama, p.satuan, p.harga
       HAVING SUM(${demand(hasOutlet)}) > 0
-      ORDER BY total_keluar DESC
+      ORDER BY ${unit ? 'total_keluar' : 'total_nilai'} DESC, p.id
       LIMIT 5
     `;
-    const fastMovingRes = await pool.query(fastMovingQuery);
+    const fastMovingRes = await pool.query(fastMovingQuery, params);
 
     // 2. Daily Usage Trend for Top 3 Key Items (gunakan nama unik per product_id agar tidak saling menimpa)
     const top3Rows = fastMovingRes.rows.slice(0, 3);
@@ -199,7 +213,7 @@ class AnalyticsService {
     let dailyTrends = [];
     if (top3Ids.length > 0) {
       const trendQuery = `
-        SELECT m.tanggal, p.id as product_id, p.nama, SUM(${demand(hasOutlet)}) as qty
+        SELECT m.tanggal, p.id as product_id, p.nama, SUM(${measure(demand(hasOutlet))}) as qty
         FROM ${classifiedMovements} m
         JOIN products p ON m.product_id = p.id
         WHERE p.id = ANY($1) ${outletCondition}
@@ -225,72 +239,76 @@ class AnalyticsService {
         }
         const entry = dateMap.get(dStr);
         const itemLabel = idToLabelMap.get(row.product_id) || String(row.nama || '').trim();
-        entry[itemLabel] = (entry[itemLabel] || 0) + (parseInt(row.qty, 10) || 0);
+        entry[itemLabel] = (entry[itemLabel] || 0) + (Number(row.qty) || 0);
       }
       dailyTrends = Array.from(dateMap.values());
     }
 
-    // 3. Category Distribution (Item count, Normalized Stock in main unit, Raw Stock & Total Value per outlet)
+    // Agregasi dua tahap agar stok dengan satuan berbeda tidak pernah dijumlahkan.
     const categoryQuery = `
-      SELECT 
-        COALESCE(p.kategori, 'Bahan Umum') as kategori,
-        COUNT(DISTINCT p.id) as total_item,
-        COALESCE(SUM(
-          CASE 
-            WHEN LOWER(p.satuan) IN ('gram', 'gr', 'ml') AND COALESCE(p.konversi, 1) >= 100
-              THEN ROUND(s.qty_current::numeric / p.konversi::numeric, 1)
-            ELSE COALESCE(s.qty_current, 0)::numeric
-          END
-        ), 0) as total_stok,
-        COALESCE(SUM(s.qty_current), 0) as total_stok_raw,
-        COALESCE(SUM(s.qty_current * COALESCE(p.harga, 0)), 0) as total_nilai
+      SELECT COALESCE(p.kategori, 'Bahan Umum') AS kategori,
+             ${unitKey} AS satuan,
+             COUNT(DISTINCT p.id) AS total_item,
+             COALESCE(SUM(${quantity('s.qty_current')}), 0) AS total_stok,
+             COALESCE(SUM(s.qty_current * COALESCE(p.harga, 0)), 0) AS total_nilai
       FROM products p
       LEFT JOIN stocks s ON p.id = s.product_id ${outletStockCondition}
         AND s.outlet_id IN (SELECT id FROM outlets WHERE is_active)
       WHERE p.is_active = true
-      GROUP BY p.kategori
-      ORDER BY total_stok DESC, total_nilai DESC, total_item DESC
+      GROUP BY 1, 2 ORDER BY 1, 2
     `;
     const catRes = await pool.query(categoryQuery);
-    
-    const colors = ['#F9610D', '#FFCE00', '#10B981', '#6366F1', '#EC4899', '#14B8A6', '#F59E0B', '#8B5CF6'];
-    const categoryDistribution = catRes.rows.map((row, idx) => ({
-      name: row.kategori,
-      total_item: parseInt(row.total_item, 10) || 0,
-      total_stok: Math.round(parseFloat(row.total_stok) || 0),
-      total_stok_raw: parseInt(row.total_stok_raw, 10) || 0,
-      total_nilai: parseFloat(row.total_nilai) || 0,
-      color: colors[idx % colors.length]
+    const units = new Set();
+    const categories = new Map();
+    for (const row of catRes.rows) {
+      units.add(row.satuan);
+      if (unit && row.satuan !== unit) continue;
+      const cat = categories.get(row.kategori) || {
+        name: row.kategori, total_item: 0, total_stok: unit ? 0 : null, total_nilai: 0,
+      };
+      cat.total_item += Number(row.total_item);
+      cat.total_nilai += Number(row.total_nilai);
+      if (unit) cat.total_stok += Number(row.total_stok);
+      categories.set(row.kategori, cat);
+    }
+    const colors = ['#F9610D', '#FFCE00', '#10B981', '#EC4899', '#14B8A6', '#6366F1', '#F59E0B', '#8B5CF6'];
+    const categoryDistribution = Array.from(categories.values(), (cat, idx) => ({
+      ...cat, color: colors[idx % colors.length]
     }));
 
     // 4. In vs Out Logistics Ratio per Outlet (respects outlet_id & period filter if provided)
     const branchWhere = hasOutlet ? `WHERE o.is_active = true AND o.id = ${parsedOutletId}` : `WHERE o.is_active = true`;
-    const inOutJoinCond = hasExplicitPeriod
-      ? `ON o.id = m.outlet_id AND EXTRACT(MONTH FROM m.tanggal) = ${parseInt(bulan, 10)} AND EXTRACT(YEAR FROM m.tanggal) = ${parseInt(tahun, 10)}`
-      : `ON o.id = m.outlet_id`;
     const inOutQuery = `
-      SELECT o.nama as branch_name,
-             COALESCE(SUM(m.masuk), 0) as total_masuk,
-             COALESCE(SUM(m.keluar), 0) as total_keluar
+      SELECT o.nama AS branch_name,
+             COALESCE(flow.total_masuk, 0) AS total_masuk,
+             COALESCE(flow.total_keluar, 0) AS total_keluar
       FROM outlets o
-      LEFT JOIN stock_mutations m ${inOutJoinCond}
+      LEFT JOIN (
+        SELECT m.outlet_id, SUM(${measure('m.masuk')}) AS total_masuk,
+               SUM(${measure('m.keluar')}) AS total_keluar
+        FROM stock_mutations m JOIN products p ON p.id = m.product_id
+        WHERE 1=1 ${periodCondition} ${unitFilter}
+          ${hasOutlet ? `AND m.outlet_id = ${parsedOutletId}` : ''}
+        GROUP BY m.outlet_id
+      ) flow ON flow.outlet_id = o.id
       ${branchWhere}
-      GROUP BY o.id, o.nama, o.tipe
       ORDER BY o.tipe DESC, o.id ASC
     `;
-    const inOutRes = await pool.query(inOutQuery);
+    const inOutRes = await pool.query(inOutQuery, params);
     const branchComparison = inOutRes.rows.map(r => ({
       cabang: r.branch_name.replace('Richisam', '').trim() || r.branch_name,
-      masuk: parseInt(r.total_masuk, 10) || 0,
-      keluar: parseInt(r.total_keluar, 10) || 0
+      masuk: Number(r.total_masuk) || 0,
+      keluar: Number(r.total_keluar) || 0
     }));
 
     return {
+      units: [...units].filter(Boolean).sort(),
+      trend_units: Object.fromEntries(top3Rows.map(row => [idToLabelMap.get(row.id), row.satuan])),
       top_products: fastMovingRes.rows.map(r => ({
         id: r.id,
         nama: r.nama,
         satuan: r.satuan,
-        qty: parseInt(r.total_keluar, 10) || 0,
+        qty: Number(r.total_keluar) || 0,
         nilai: parseFloat(r.total_nilai) || 0
       })),
       daily_usage_trend: dailyTrends,

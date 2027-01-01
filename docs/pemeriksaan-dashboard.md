@@ -8,7 +8,17 @@ Di tabel pantauan cabang, label **Sedang Dipantau** memakai teks putih pada lata
 
 ## Status setelah perbaikan
 
-Pemisahan pemakaian dan distribusi, sinkronisasi filter laporan, serta tanggal acuan WMA telah diperbaiki dan diuji. Klasifikasi ABC masih mengikuti 30 hari terakhir dari tanggal hari ini. Keterangan lokasi pada poin 4 juga telah disesuaikan. Lihat [panduan simulasi](persiapan-seminar.md) untuk hasil terbaru. Tabel berikut menyimpan temuan awal sebagai pembanding.
+Pemisahan pemakaian dan distribusi, sinkronisasi filter laporan, serta tanggal acuan WMA telah diperbaiki dan diuji. Klasifikasi ABC masih mengikuti 30 hari terakhir dari tanggal hari ini. Lihat [panduan simulasi](persiapan-seminar.md) untuk hasil terbaru.
+
+### Hasil pengujian poin 4–8
+
+4. Kartu stok menipis menunjukkan nama lokasi terpilih atau jumlah cabang dan CK aktif.
+5. Grafik membandingkan nilai dalam rupiah. Filter jumlah fisik hanya menampilkan satu satuan dalam satu waktu. Gram dikonversi ke kg dan mililiter ke liter. Harga mutasi menggunakan harga saat transaksi jika tersedia. Komposisi stok mengikuti stok dan harga saat ini.
+6. Excel bulanan berisi satu lembar per hari, satu rekap dan satu stok opname. Pengujian Februari 2026, Februari 2028, November 2026 dan Desember 2026 menghasilkan 30, 31, 32 dan 33 lembar.
+7. Daftar tanpa parameter paginasi memuat semua unit. Unit ke-15 dapat dipilih pada Dashboard dan Laporan di database uji. Laporan tetap menandai unit nonaktif.
+8. Tekan Tab hingga nama cabang di tabel Dashboard terpilih, lalu Enter atau Spasi untuk memantau cabang itu. Tekan kembali untuk menampilkan seluruh unit.
+
+Tabel berikut menyimpan temuan awal sebagai pembanding.
 
 ## Temuan awal sebelum perbaikan
 
@@ -20,14 +30,14 @@ Pemisahan pemakaian dan distribusi, sinkronisasi filter laporan, serta tanggal a
 | 4 | **Keterangan stok menipis.** Saat memilih CK, tampilan menunjukkan 10 peringatan dengan keterangan “Pada 0 outlet cabang aktif”. Dalam tampilan gabungan ada 14 peringatan, termasuk 10 dari CK. | Sebutkan lokasi terpilih, misalnya “Di Central Kitchen (CK)”. Pada tampilan gabungan tulis “Di 3 cabang dan 1 CK”. |
 | 5 | **Satuan grafik.** Grafik tren membandingkan potong, lembar, dan pcs. Diagram komposisi menggabungkan beberapa satuan fisik dalam satu angka. | Cantumkan satuan tiap produk. Gunakan mode Rp pada komposisi untuk perbandingan nilai, atau kelompokkan stok menurut satuan. |
 
-## Perbaikan lanjutan
+## Temuan lanjutan sebelum perbaikan
 
 - **Ekspor Excel.** Tombol “Unduh 31 Sheet” tetap sama untuk setiap bulan. Kode ekspor membuat satu lembar per hari ditambah rekap dan opname. Gunakan label “Unduh Excel bulanan”.
 - **Pilihan cabang.** Dashboard meminta halaman pertama daftar unit yang dibatasi 10 entri, lalu menyaring unit nonaktif. Laporan masih menampilkan unit nonaktif tanpa penanda. Pastikan semua unit aktif dapat dipilih dan bedakan unit arsip untuk laporan historis.
 - **Akses dengan keyboard.** Sediakan tombol pemilihan cabang di dalam baris tabel sehingga pengguna bisa memilihnya dengan Tab dan Enter. Saat ini pengguna keyboard bisa memakai filter di atas dashboard.
 - **Kualitas kode.** ESLint menemukan 101 error dan 14 peringatan di frontend. Di antaranya ada 54 variabel tidak digunakan, 32 pemanggilan pembaruan state dalam efek, dan 14 peringatan dependensi React Hooks. Dahulukan efek yang mengatur pemuatan dan pembaruan data. Dashboard.jsx sendiri lulus ESLint.
 
-## Cakupan pengujian
+## Cakupan pengujian awal
 
 - Build frontend berhasil. Seluruh 126 tes backend pada 17 kelompok uji lulus.
 - Chrome membuka 46 kombinasi halaman dan peran di lingkungan uji terpisah. Owner membuka 16 halaman, Admin Pusat 14, Admin Gudang 8, dan Staf Outlet 8. Tidak teramati error JavaScript atau respons HTTP gagal pada navigasi tersebut.

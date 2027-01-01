@@ -52,7 +52,7 @@ const Laporan = () => {
 
   useEffect(() => {
     if (isBranchLocked) return;
-    axiosClient.get('/outlets?limit=1000').then(res => {
+    axiosClient.get('/outlets').then(res => {
       setOutlets(res?.data?.data || res?.data || []);
     }).catch(() => toast.error('Gagal memuat cabang'));
   }, [isBranchLocked]);
@@ -83,6 +83,7 @@ const Laporan = () => {
 
   const selectedPeriod = period || recapData?.latest_period || calendarDate().slice(0, 7);
   const [tahun, bulan] = selectedPeriod.split('-').map(Number);
+  const dailySheetCount = new Date(Date.UTC(tahun, bulan, 0)).getUTCDate();
   const choosePeriod = next => {
     setCurrentPage(1);
     setPeriod(next);
@@ -134,7 +135,7 @@ const Laporan = () => {
 
   const handleMitraExport = async (overrideOutletId = null, overrideOutletName = null) => {
     const targetOutlet = overrideOutletId || (isBranchLocked ? defaultLockedOutlet : selectedOutlet);
-    if (!targetOutlet) return toast.error('Pilih cabang terlebih dahulu untuk mengunduh format 31 sheet');
+    if (!targetOutlet) return toast.error('Pilih cabang terlebih dahulu untuk mengunduh Excel bulanan');
     if (!bulan || !tahun) return toast.error('Pilih bulan dan tahun');
 
     try {
@@ -161,7 +162,7 @@ const Laporan = () => {
       document.body.appendChild(link);
       link.click();
       link.parentNode.removeChild(link);
-      toast.success(`Spreadsheet 31 Sheet (${outletName}) berhasil diunduh`);
+      toast.success(`Excel ${monthName(selectedPeriod)} untuk ${outletName} berhasil diunduh`);
     } catch {
       toast.error('Gagal mengunduh laporan format mitra');
     } finally {
@@ -226,7 +227,7 @@ const Laporan = () => {
             Rekapitulasi Bulanan & Ekspor Laporan
           </h1>
           <p className="mt-1 text-xs sm:text-sm text-stone-400">
-            Pantau rekap mutasi bahan baku bulanan, valuasi sisa stok, dan unduh format pembukuan mitra 31 sheet.
+            Tinjau mutasi bahan baku dan nilai stok akhir, lalu unduh laporan bulanan mitra.
           </p>
         </div>
 
@@ -342,7 +343,7 @@ const Laporan = () => {
                 Rekap Performa Bulanan Antar Cabang ({monthName(selectedPeriod)})
               </h2>
               <p className="text-xs text-stone-400 mt-0.5">
-                Perbandingan arus barang masuk, konsumsi dapur, defect, dan unduh cepat Spreadsheet 31 Sheet per cabang.
+                Bandingkan arus barang dan pemakaian, lalu unduh Excel bulanan per cabang.
               </p>
             </div>
           </div>
@@ -418,7 +419,7 @@ const Laporan = () => {
                         className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#221B17] hover:bg-[#F9610D] text-stone-200 hover:text-white border border-[#2D241E] text-xs font-bold transition-all cursor-pointer disabled:opacity-50"
                       >
                         <Download size={13} />
-                        <span>{downloadingBranchId === b.id ? 'Mengunduh...' : 'Unduh 31 Sheet'}</span>
+                        <span>{downloadingBranchId === b.id ? 'Mengunduh...' : 'Unduh Excel bulanan'}</span>
                       </button>
                     </td>
                   </tr>
@@ -547,7 +548,7 @@ const Laporan = () => {
 
       {/* ── KARTU UNDUH DOKUMEN EXCEL (.XLSX) ── */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-        {/* KARTU 1: FORMAT BULANAN MITRA (31 SHEET + REKAP BULANAN + STOK OPNAME) */}
+        {/* KARTU 1: FORMAT BULANAN MITRA */}
         <div className="bg-[#1A1412] border border-[#2D241E] hover:border-[#F9610D]/40 rounded-3xl p-6 sm:p-7 shadow-xl flex flex-col justify-between transition-all">
           <div>
             <div className="flex items-start justify-between mb-4">
@@ -556,10 +557,11 @@ const Laporan = () => {
                   Format Standar Mitra
                 </span>
                 <h3 className="text-lg font-black text-white tracking-tight mt-2">
-                  Unduh Spreadsheet Bulanan Mitra (31 Sheet)
+                  Excel Bulanan Mitra
                 </h3>
                 <p className="text-xs text-stone-400 mt-1 leading-relaxed">
-                  Berisi sheet harian (<strong>TANGGAL 1 s/d 31</strong> untuk 3 shift), sheet <strong>REKAP BULANAN</strong>, dan sheet <strong>STOK OPNAME</strong> untuk cabang serta periode yang dipilih di atas.
+                  Untuk {monthName(selectedPeriod)}, file berisi <strong>{dailySheetCount} lembar harian</strong> untuk 3 shift,
+                  1 lembar rekap bulanan, dan 1 lembar stok opname ({dailySheetCount + 2} lembar).
                 </p>
               </div>
               <div className="p-3 bg-[#F9610D]/10 rounded-2xl text-[#F9610D] border border-[#F9610D]/20 shrink-0">
@@ -591,12 +593,12 @@ const Laporan = () => {
             {mitraLoading ? (
               <div className="flex items-center gap-2">
                 <div className="h-4 w-4 animate-spin rounded-full border-2 border-white/30 border-t-white"></div>
-                <span>Menyiapkan Spreadsheet 31 Sheet...</span>
+                <span>Menyiapkan Excel bulanan…</span>
               </div>
             ) : (
               <>
                 <Download size={17} />
-                <span>Unduh Format Mitra Bulanan (.xlsx)</span>
+                <span>Unduh Excel Bulanan Mitra (.xlsx)</span>
               </>
             )}
           </button>

@@ -78,8 +78,11 @@ const getMonthlyComparison = async (req, res) => {
 const getVisualCharts = async (req, res) => {
   try {
     const outlet_id = getTargetOutletId(req, req.query.outlet_id);
-    const { bulan, tahun } = req.query || {};
-    const result = await AnalyticsService.getVisualCharts(outlet_id, bulan, tahun);
+    const { bulan, tahun, satuan } = req.query;
+    if (satuan != null && (typeof satuan !== 'string' || !satuan.trim() || satuan.length > 20)) {
+      return res.status(400).json({ success: false, error: 'Satuan grafik tidak valid' });
+    }
+    const result = await AnalyticsService.getVisualCharts(outlet_id, bulan, tahun, satuan?.trim().toLowerCase());
     res.json({ success: true, data: result });
   } catch (error) {
     console.error('getVisualCharts error:', error);
